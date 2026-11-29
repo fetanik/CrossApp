@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Core.csproj" />
+    <ProjectReference Include="..\..\src\Cli\Cli.csproj" />
   </ItemGroup>
 
   <Target Name="CopyCoverletCollector" AfterTargets="Build">

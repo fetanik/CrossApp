@@ -1,6 +1,8 @@
 ﻿using System.Text.Json;
+using Cli;
 using Cli.Notifications;
 using Core.Abstractions;
+using Core.Configuration;
 using Core.Domain;
 using Core.Events;
 using Core.Exceptions;
@@ -46,19 +48,143 @@ using CancellationTokenSource linkedCts = LinkedCancellation.Link(
     userCts.Token,
     timeoutCts.Token);
 
-StoreConfiguration configuration = StoreFactory.Create(args);
-var service = new LendingService(configuration.Store);
-
-Console.WriteLine($"Сховище: {configuration.BaseStoreName}");
-Console.WriteLine($"Кеш: {(configuration.CacheEnabled ? "увімкнено" : "вимкнено")}");
-
-if (configuration.FilePath is not null)
+LoadedAppConfig loaded;
+try
 {
-    Console.WriteLine($"Файл: {configuration.FilePath}");
+    loaded = CliConfiguration.Load(args);
+}
+catch (Exception ex) when (ex is FileNotFoundException
+    or FormatException
+    or InvalidDataException
+    or JsonException
+    or InvalidOperationException)
+{
+    Console.WriteLine($"Некоректні параметри конфігурації: {ex.Message}");
+    Environment.ExitCode = 2;
+    return;
 }
 
-Console.WriteLine($"Записів до сценарію: {service.AllBooks().Count}");
+AppOptions options = loaded.Options;
+IReadOnlyList<string> configurationErrors = AppOptionsValidator.Validate(options);
+
+if (configurationErrors.Count > 0)
+{
+    Console.WriteLine("Некоректні параметри конфігурації:");
+
+    foreach (string error in configurationErrors)
+    {
+        Console.WriteLine(error);
+    }
+
+    Environment.ExitCode = 2;
+    return;
+}
+
+string dataFile;
+
+try
+{
+    dataFile = options.Storage.ResolveFullPath(AppContext.BaseDirectory);
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+{
+    Console.WriteLine($"Не вдалося підготувати каталог даних: {ex.Message}");
+    Environment.ExitCode = 1;
+    return;
+}
+
+int loanDays = options.Library.LoanDays;
+
+Console.WriteLine($"Середовище: {options.EnvironmentName}");
+Console.WriteLine($"Файл даних: {dataFile}");
+Console.WriteLine($"Формат: {options.Storage.Format}");
+Console.WriteLine($"Рівень логування: {options.Logging.MinimumLevel}");
+Console.WriteLine($"Строк видачі (днів): {loanDays}");
+Console.WriteLine(loaded.ApiKeyReport);
 Console.WriteLine();
+
+StoreConfiguration configuration;
+LendingService service;
+
+try
+{
+    configuration = StoreFactory.Create(
+        args,
+        dataFile,
+        options.Storage.Format);
+    service = new LendingService(configuration.Store);
+    Console.WriteLine($"Сховище: {configuration.BaseStoreName}");
+    Console.WriteLine($"Кеш: {(configuration.CacheEnabled ? "увімкнено" : "вимкнено")}");
+
+    if (configuration.FilePath is not null)
+    {
+        Console.WriteLine($"Файл: {configuration.FilePath}");
+    }
+
+    Console.WriteLine($"Записів до сценарію: {service.AllBooks().Count}");
+    Console.WriteLine();
+}
+catch (Exception ex) when (ex is JsonException
+    or FormatException
+    or InvalidOperationException
+    or ArgumentException
+    or IOException)
+{
+    if (ex is JsonException)
+    {
+        Console.WriteLine($"Помилка читання JSON: {ex.Message}");
+    }
+    else if (ex is FormatException)
+    {
+        Console.WriteLine($"Помилка читання CSV: {ex.Message}");
+    }
+    else if (ex is IOException)
+    {
+        Console.WriteLine($"Помилка вводу-виводу: {ex.Message}");
+    }
+    else
+    {
+        Console.WriteLine($"Дані відхилено: {ex.Message}");
+    }
+
+    Environment.ExitCode = 1;
+    return;
+}
+
+if (HasCommand(args, "export"))
+{
+    try
+    {
+        Environment.ExitCode = CatalogCommands.Export(
+            configuration.Store,
+            dataFile,
+            options.Storage.Format);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.WriteLine($"Помилка експорту: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
+if (HasCommand(args, "import"))
+{
+    try
+    {
+        Environment.ExitCode = CatalogCommands.Import(
+            dataFile,
+            options.Storage.Format);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.WriteLine($"Помилка імпорту: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
 
 string logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
 Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
@@ -66,13 +192,13 @@ Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
 
 if (args.Any(arg => arg.Equals("--import-demo", StringComparison.OrdinalIgnoreCase)))
 {
-    string csvPath = Path.Combine(Environment.CurrentDirectory, "data", "sample.csv");
+    string csvPath = FixturePaths.Resolve("data", "sample.csv");
     Console.WriteLine("=== Додаткове завдання 2: Action<string> ===");
     Console.WriteLine($"Файл CSV: {csvPath}");
 
     if (!File.Exists(csvPath))
     {
-        Console.WriteLine("Файл не знайдено. Запусти команду з кореня проєкту CrossApp.");
+        Console.WriteLine($"Файл не знайдено: {csvPath}");
         return;
     }
 
@@ -122,7 +248,7 @@ if (HasOption(args, "--import") || HasOption(args, "--import-stream"))
     return;
 }
 
-if (TryRunReport(args, service))
+if (TryRunReport(args, service, loanDays))
 {
     return;
 }
@@ -254,7 +380,7 @@ finally
     service.Changed -= counterHandler;
 }
 
-static bool TryRunReport(string[] args, LendingService service)
+static bool TryRunReport(string[] args, LendingService service, int loanPeriodDays)
 {
     string? command = null;
 
@@ -287,7 +413,7 @@ static bool TryRunReport(string[] args, LendingService service)
             PrintTopReaders(service);
             break;
         case "report-overdue":
-            PrintOverdue(service);
+            PrintOverdue(service, loanPeriodDays);
             break;
         case "report-groups":
             PrintGroups(service);
@@ -338,16 +464,16 @@ static void PrintTopReaders(LendingService service)
     }
 }
 
-static void PrintOverdue(LendingService service)
+static void PrintOverdue(LendingService service, int loanPeriodDays)
 {
     DateTime asOf = DateTime.Today;
 
     Console.WriteLine(
         $"=== Прострочені видачі на {asOf:yyyy-MM-dd} " +
-        $"(строк {ReportService.LoanPeriodDays} днів) ===");
+        $"(строк {loanPeriodDays} днів) ===");
 
     IReadOnlyList<OverdueLoanLine> lines =
-        ReportService.OverdueLoans(service.AllLoans(), asOf);
+        LoanTermReport.Overdue(service.AllLoans(), asOf, loanPeriodDays);
 
     if (lines.Count == 0)
     {
@@ -685,6 +811,11 @@ static async Task ImportBatchAsync(
         Console.WriteLine($"Прогрес імпорту: {percent}%"));
     int added = await service.ImportAsync(importer, path, ct, progress);
     Console.WriteLine($"Імпортовано записів: {added}");
+}
+
+static bool HasCommand(string[] args, string name)
+{
+    return args.Any(arg => arg.Equals(name, StringComparison.OrdinalIgnoreCase));
 }
 
 static bool HasOption(string[] args, string name)

@@ -488,3 +488,9 @@ publish-single/
 publish-trimmed/
 publish-framework/
 publish-linux/
+
+# Lab 09: secrets and local overrides stay out of Git.
+# Runtime catalog files are created under bin/, which is already ignored.
+# Fixtures in /data remain tracked.
+secrets.json
+appsettings.*.local.json

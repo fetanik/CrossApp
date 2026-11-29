@@ -26,11 +26,18 @@ CrossApp/
     │   ├── Import/
     │   ├── Reports/
     │   ├── Services/
+    │   ├── Configuration/
     │   ├── Storage/
     │   └── SampleData.cs
     └── Cli/
         ├── Program.cs
-        └── StoreFactory.cs
+        ├── StoreFactory.cs
+        ├── CliConfiguration.cs
+        ├── CatalogCommands.cs
+        ├── FixturePaths.cs
+        ├── appsettings.json
+        ├── appsettings.Development.json
+        └── appsettings.Production.json
 ```
 
 Залежність між проєктами:
@@ -447,6 +454,204 @@ dotnet run --project src/Cli --framework net10.0 -- --import-stream data/demo-im
 dotnet test --collect:"XPlat Code Coverage"
 ```
 
-Звіт лежить у `tests/Core.Tests/TestResults/<guid>/coverage.cobertura.xml`. Останній прогін: рядки **26,23%** (403 із 1536, `line-rate="0.2623"`), гілки **23,82%** (76 із 319, `branch-rate="0.2382"`). `Cli` у звіт не входить, бо тести посилаються лише на `Core`. Не покриті сховища файлів і кешу, старі імпортери CSV/JSON, які пропускають помилкові рядки, `SampleData` і частина звітів.
+Звіт лежить у `tests/Core.Tests/TestResults/<guid>/coverage.cobertura.xml`. Прогін лабораторної №8: рядки **26,23%** (403 із 1536, `line-rate="0.2623"`), гілки **23,82%** (76 із 319, `branch-rate="0.2382"`). Фільтр звіту — `[Core]*`, тому `Cli` у нього не входить. Не покриті були сховища файлів і кешу, старі імпортери CSV/JSON, які пропускають помилкові рядки, `SampleData` і частина звітів.
 
 Потоковий імпорт може встигнути додати вже прочитані коректні записи до помилкового. Строгий `--import` так не робить: помилка будь-якого запису відхиляє файл цілком.
+
+## Lab 09 — Paths, Configuration, JSON, Secrets
+
+Мета: один і той самий файл каталогу бібліотеки на Windows і Linux, шари конфігурації, атомарний JSON/CSV і user-secrets без секретів у репозиторії.
+
+Проєкт лишається мультитаргетним `net8.0` і `net10.0`. Пакети `Microsoft.Extensions.Configuration*` взяті з лінії 8.0: вона збирається для обох TFM. У `Cli.csproj` це `Configuration` 8.0.0, `Binder` 8.0.2, `CommandLine` 8.0.0, `EnvironmentVariables` 8.0.0, `Json` 8.0.1 і `UserSecrets` 8.0.1.
+
+Нові компоненти:
+
+- `Core/Configuration/AppOptions` — `StorageOptions`, `LoggingOptions`, `LibraryOptions`, binding через `config.Get<AppOptions>()`.
+- `StorageOptions.ResolveFullPath` — відносний `DataPath` від `AppContext.BaseDirectory`, абсолютний лишається абсолютним, каталог створюється.
+- `AppOptionsValidator` — порожній шлях, порожнє ім'я файлу, розширення `.json` або `.csv`.
+- `FileLibraryStore` — як і раніше `ILibraryStore`; запис іде в тимчасовий `*.tmp` і замінюється через `File.Move(..., overwrite: true)`.
+- `ILibraryStateFormat` — `JsonLibraryStateFormat` і `CsvLibraryStateFormat`. У файл потрапляють DTO `BookCopyStateDto` і `LoanStateDto`, не внутрішні поля об'єктів. Під час читання викликаються `BookCopy.Create` і `Loan.Open`.
+- `CliConfiguration` — читання файлів лишається в Cli.
+- Команди `export` і `import`. Старий `--import` лабораторної №8 не змінювався: це інший сценарій, асинхронний масив книг.
+
+`JsonCatalogImporter`, `CancellationToken`, `DomainException`, події `Changed`, LINQ-звіти і `Ctrl+C` лишилися.
+
+### Конфігурація
+
+`appsettings.json`:
+
+| Ключ | Базове значення |
+|---|---|
+| `EnvironmentName` | `Development` |
+| `Storage:DataPath` | `data` |
+| `Storage:FileName` | `library.json` |
+| `Storage:Format` | `json` |
+| `Logging:MinimumLevel` | `Information` |
+| `Library:LoanDays` | `14` |
+
+`EnvironmentName` вибирає `appsettings.{Environment}.json`. Його можна перевизначити змінною `CROSSAPP_EnvironmentName` ще до вибору цього файлу.
+
+Development і Production відрізняються лише рівнем логування:
+
+| Файл | `Logging:MinimumLevel` |
+|---|---|
+| `appsettings.json` | `Information` |
+| `appsettings.Development.json` | `Debug` |
+| `appsettings.Production.json` | `Warning` |
+
+`Library:LoanDays` за замовчуванням 14, як і правило прострочення з лабораторної №7. Якщо значення інше, `report-overdue` рахує строк уже з конфігурації. У JSON немає паролів, токенів і ApiKey.
+
+### Пріоритет джерел
+
+Пізніше джерело перекриває ранішє:
+
+1. `appsettings.json`
+2. `appsettings.{EnvironmentName}.json`
+3. user-secrets
+4. legacy-змінна `CROSSAPP_DATA_PATH` (лише `Storage:DataPath`)
+5. змінні `CROSSAPP_` (`CROSSAPP_Storage__DataPath`, `CROSSAPP_Integration__ApiKey`, …)
+6. `--data-path` або `--data-path=...`
+
+Тому `CROSSAPP_DATA_PATH` перекриває шлях із JSON і user-secrets, `CROSSAPP_Storage__DataPath` перекриває legacy-змінну, а `--data-path` перекриває обидві. Позиційні `export` / `import` і прапорці `--file`, `--cache`, `--import` у конфігураційний парсер не передаються.
+
+Відносний `DataPath` розв'язується від `AppContext.BaseDirectory`, не від поточного каталогу. Для `dotnet run --framework net10.0` це `src/Cli/bin/Debug/net10.0`. Запуск із кореня solution і з `src/Cli` пише в один файл:
+
+`src/Cli/bin/Debug/net10.0/data/library.json`
+
+Каталог `bin` у `.gitignore`. Фікстури `data/demo-import.json`, `data/demo-invalid.json` і `data/sample.csv` як і раніше в репозиторії. Шлях, який користувач передає в `--import`, не переписується.
+
+Через два цільових фреймворки в командах нижче є `--framework net10.0`. Без нього `dotnet run` зупиниться і попросить вибрати TFM.
+
+### Команди
+
+Збірка і тести з кореня `CrossApp`:
+
+```powershell
+dotnet restore
+dotnet build
+dotnet test
+```
+
+Звичайний запуск, як раніше, але спершу друкує середовище, повний шлях, формат, рівень логування, строк видачі і стан ApiKey (не сам ключ):
+
+```powershell
+dotnet run --project src/Cli --framework net10.0
+```
+
+Експорт поточного сховища (без `--file` це демонстраційна колекція в пам'яті) і повторне читання:
+
+```powershell
+dotnet run --project src/Cli --framework net10.0 -- export
+dotnet run --project src/Cli --framework net10.0 -- import
+```
+
+Той самий шлях із каталогу `src/Cli`:
+
+```powershell
+Set-Location src/Cli
+dotnet run --framework net10.0 -- export
+Set-Location ..\..
+```
+
+`--file` і `--cache` працюють як у лабораторній №5, але файл береться з конфігурації:
+
+```powershell
+dotnet run --project src/Cli --framework net10.0 -- --file export
+```
+
+Асинхронний імпорт лабораторної №8:
+
+```powershell
+dotnet run --project src/Cli --framework net10.0 -- --import data/demo-import.json
+```
+
+Цю команду, як і раніше, запускайте з кореня репозиторія: відносний шлях файлу імпорту залежить від поточного каталогу.
+
+### PowerShell
+
+```powershell
+$demo = Join-Path $env:TEMP ("crossapp-demo-" + [guid]::NewGuid().ToString("N"))
+
+$env:CROSSAPP_DATA_PATH = $demo
+dotnet run --project src/Cli --framework net10.0 -- export
+Remove-Item Env:CROSSAPP_DATA_PATH
+
+$env:CROSSAPP_Storage__DataPath = $demo
+dotnet run --project src/Cli --framework net10.0 -- import
+Remove-Item Env:CROSSAPP_Storage__DataPath
+
+dotnet run --project src/Cli --framework net10.0 -- export --data-path=$demo
+
+$env:CROSSAPP_Storage__Format = "csv"
+$env:CROSSAPP_Storage__FileName = "library.csv"
+dotnet run --project src/Cli --framework net10.0 -- export --data-path=$demo
+dotnet run --project src/Cli --framework net10.0 -- import --data-path=$demo
+Remove-Item Env:CROSSAPP_Storage__Format
+Remove-Item Env:CROSSAPP_Storage__FileName
+
+$env:CROSSAPP_Storage__FileName = "library.txt"
+dotnet run --project src/Cli --framework net10.0 -- export
+Write-Host "exit code:" $LASTEXITCODE
+Remove-Item Env:CROSSAPP_Storage__FileName
+```
+
+`library.txt` при форматі `json` завершує процес кодом 2 і друкує текст про розширення `.json`, без стектрейсу.
+
+Пошкоджений JSON:
+
+```powershell
+$bad = Join-Path $env:TEMP ("crossapp-bad-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $bad | Out-Null
+Set-Content -Path (Join-Path $bad "library.json") -Value "{" -Encoding utf8
+dotnet run --project src/Cli --framework net10.0 -- import --data-path=$bad
+```
+
+Очікується рядок `Помилка читання JSON: ...` і код 1.
+
+### bash
+
+```bash
+demo="$(mktemp -d)"
+CROSSAPP_DATA_PATH="$demo" dotnet run --project src/Cli --framework net10.0 -- export
+CROSSAPP_Storage__DataPath="$demo" dotnet run --project src/Cli --framework net10.0 -- import
+dotnet run --project src/Cli --framework net10.0 -- export --data-path="$demo"
+CROSSAPP_Storage__Format=csv CROSSAPP_Storage__FileName=library.csv \
+  dotnet run --project src/Cli --framework net10.0 -- export --data-path="$demo"
+```
+
+### User secrets
+
+Секрет `Integration:ApiKey` читається як `config["Integration:ApiKey"]`. У консолі лише `ApiKey: не заданий` або `ApiKey: присутній, довжина N`.
+
+```powershell
+dotnet user-secrets init --project src/Cli
+dotnet user-secrets set "Integration:ApiKey" "local-dev-key" --project src/Cli
+```
+
+`local-dev-key` — навчальне значення, не бойовий ключ. Файл секретів лежить у профілі користувача, не в Git. Перевизначення:
+
+```powershell
+$env:CROSSAPP_Integration__ApiKey = "override-key"
+dotnet run --project src/Cli --framework net10.0 -- report-empty
+Remove-Item Env:CROSSAPP_Integration__ApiKey
+```
+
+Довжина в рядку `ApiKey` зміниться. Сам ключ не друкується.
+
+### JSON, CSV і атомарний запис
+
+JSON: `WriteIndented`, camelCase, `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` (кирилиця лишається текстом). Старий файл із PascalCase теж читається.
+
+CSV має спільний заголовок `kind,id,isbn,title,year,author,isIssued,bookCopyId,readerId,issuedOn,returnedOn,status`. Коми, лапки і переноси рядків екрануються за RFC 4180. Окремі `BookCopy` не згортаються в лічильник `copies`: інакше загубилися б ідентифікатори, стан видачі і `Loan`.
+
+`Storage:Format` керує і файловим сховищем `--file`, і командами `export` / `import`. Розширення має збігатися з форматом. Асинхронний `--import` як і раніше читає JSON-масив книг і не перемикається на CSV.
+
+Запис:
+
+1. створити каталог;
+2. серіалізувати DTO;
+3. записати `ім'я-файлу.tmp` у той самий каталог;
+4. `File.Move` із заміною;
+5. якщо заміна не вдалася — прибрати тимчасовий файл.
+
+Порожня колекція записується як порожні списки `copies` і `loans` (або лише заголовок CSV).

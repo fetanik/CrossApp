@@ -12,7 +12,9 @@ public sealed record StoreConfiguration(
 public static class StoreFactory
 {
     public static StoreConfiguration Create(
-        string[] args)
+        string[] args,
+        string? filePath = null,
+        string? format = null)
     {
         ArgumentNullException.ThrowIfNull(args);
 
@@ -34,15 +36,16 @@ public static class StoreFactory
 
         if (useFile)
         {
-            dataPath =
-                Path.Combine(
+            dataPath = string.IsNullOrWhiteSpace(filePath)
+                ? Path.Combine(
                     AppContext.BaseDirectory,
                     "data",
-                    "library.json");
+                    "library.json")
+                : filePath;
 
-            baseStore =
-                new FileLibraryStore(
-                    dataPath);
+            baseStore = new FileLibraryStore(
+                dataPath,
+                string.IsNullOrWhiteSpace(format) ? "json" : format);
         }
         else
         {

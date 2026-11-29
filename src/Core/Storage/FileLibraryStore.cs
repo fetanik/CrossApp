@@ -8,12 +8,6 @@ namespace Core.Storage;
 
 public sealed class FileLibraryStore : ILibraryStore
 {
-    private static readonly JsonSerializerOptions Options =
-        new()
-        {
-            WriteIndented = true
-        };
-
     private readonly Dictionary<string, BookCopy> _copies =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -21,12 +15,30 @@ public sealed class FileLibraryStore : ILibraryStore
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly string _path;
+    private readonly ILibraryStateFormat _format;
 
     private bool _loaded;
 
     public FileLibraryStore(string path)
+        : this(path, JsonLibraryStateFormat.FormatName)
     {
+    }
+
+    public FileLibraryStore(string path, string format)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _path = Path.GetFullPath(path);
+        _format = LibraryStateFormats.For(format);
+    }
+
+    public string FilePath => _path;
+
+    public string Format => _format.Name;
+
+    public void Save()
+    {
+        EnsureLoaded();
+        Flush();
     }
 
     private void EnsureLoaded()
@@ -38,107 +50,61 @@ public sealed class FileLibraryStore : ILibraryStore
 
         if (File.Exists(_path))
         {
-            string json =
-                File.ReadAllText(_path);
-
-            LibraryStateDto? state =
-                JsonSerializer.Deserialize<LibraryStateDto>(
-                    json,
-                    Options);
-
-            foreach (BookCopyStateDto dto
-                     in state?.Copies ?? [])
+            try
             {
-                BookCopy copy =
-                    BookCopy.Create(
-                        dto.Id,
-                        dto.Isbn,
-                        dto.Title,
-                        dto.Year,
-                        dto.Author);
+                string content = File.ReadAllText(_path);
+                LibraryStateDto state = ReadContent(content);
+                (IReadOnlyList<BookCopy> copies, IReadOnlyList<Loan> loans) =
+                    LibraryStateMapping.Materialize(state);
 
-                if (dto.IsIssued)
+                foreach (BookCopy copy in copies)
                 {
-                    copy.Issue();
+                    _copies.Add(copy.Id, copy);
                 }
 
-                _copies[copy.Id] = copy;
+                foreach (Loan loan in loans)
+                {
+                    _loans.Add(loan.Id, loan);
+                }
             }
-
-            foreach (LoanStateDto dto
-                     in state?.Loans ?? [])
+            catch
             {
-                Loan loan =
-                    Loan.Open(
-                        dto.Id,
-                        dto.BookCopyId,
-                        dto.ReaderId,
-                        dto.IssuedOn);
-
-                if (dto.Status ==
-                    nameof(LoanStatus.Closed))
-                {
-                    if (dto.ReturnedOn is null)
-                    {
-                        throw new InvalidOperationException(
-                            $"Видача {dto.Id} має статус Closed, " +
-                            "але не має дати повернення.");
-                    }
-
-                    loan.Close(
-                        dto.ReturnedOn.Value);
-                }
-                else if (
-                    dto.Status ==
-                    nameof(LoanStatus.Cancelled))
-                {
-                    loan.Cancel();
-                }
-
-                _loans[loan.Id] = loan;
+                _copies.Clear();
+                _loans.Clear();
+                throw;
             }
         }
 
         _loaded = true;
     }
 
+    private LibraryStateDto ReadContent(string content)
+    {
+        try
+        {
+            return _format.Read(content);
+        }
+        catch (JsonException ex)
+        {
+            throw new JsonException(
+                $"Некоректний JSON у файлі '{_path}': {ex.Message}",
+                ex);
+        }
+        catch (FormatException ex)
+        {
+            throw new FormatException(
+                $"Некоректний CSV у файлі '{_path}': {ex.Message}",
+                ex);
+        }
+    }
+
     private void Flush()
     {
-        Directory.CreateDirectory(
-            Path.GetDirectoryName(_path)!);
+        LibraryStateDto state = LibraryStateMapping.Capture(
+            _copies.Values,
+            _loans.Values);
 
-        var state =
-            new LibraryStateDto(
-                _copies.Values
-                    .Select(copy =>
-                        new BookCopyStateDto(
-                            copy.Id,
-                            copy.Isbn,
-                            copy.Title,
-                            copy.Year,
-                            copy.Author,
-                            copy.IsIssued))
-                    .ToList(),
-
-                _loans.Values
-                    .Select(loan =>
-                        new LoanStateDto(
-                            loan.Id,
-                            loan.BookCopyId,
-                            loan.ReaderId,
-                            loan.IssuedOn,
-                            loan.ReturnedOn,
-                            loan.Status.ToString()))
-                    .ToList());
-
-        string json =
-            JsonSerializer.Serialize(
-                state,
-                Options);
-
-        File.WriteAllText(
-            _path,
-            json);
+        AtomicFileWriter.WriteAllText(_path, _format.Write(state));
     }
 
     public IReadOnlyList<BookCopy> ListCopies()
@@ -179,9 +145,7 @@ public sealed class FileLibraryStore : ILibraryStore
                 $"Примірник з id={copy.Id} уже існує.");
         }
 
-        _copies.Add(
-            copy.Id,
-            copy);
+        _copies.Add(copy.Id, copy);
 
         Flush();
     }
@@ -223,9 +187,7 @@ public sealed class FileLibraryStore : ILibraryStore
                 $"Видача з id={loan.Id} уже існує.");
         }
 
-        _loans.Add(
-            loan.Id,
-            loan);
+        _loans.Add(loan.Id, loan);
 
         Flush();
     }
