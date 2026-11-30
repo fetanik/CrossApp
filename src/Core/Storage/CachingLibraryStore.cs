@@ -125,6 +125,21 @@ public sealed class CachingLibraryStore : ILibraryStore
         }
     }
 
+    public bool RemoveCopy(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+
+        bool removed = _inner.RemoveCopy(id);
+
+        if (removed && _copiesLoaded)
+        {
+            _copies.Remove(id);
+            _log?.Invoke($"[Cache] Видалено примірник {id} з кешу.");
+        }
+
+        return removed;
+    }
+
     public IReadOnlyList<Loan> ListLoans()
     {
         EnsureLoansLoaded();

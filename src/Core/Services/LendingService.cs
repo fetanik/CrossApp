@@ -38,14 +38,45 @@ public sealed class LendingService
         string isbn,
         string title,
         int year,
-        string? author = null)
+        string? author = null,
+        string? id = null)
     {
-        string id = Guid.NewGuid().ToString("N")[..8];
-        BookCopy copy = BookCopy.Create(id, isbn, title, year, author);
+        string copyId = string.IsNullOrWhiteSpace(id)
+            ? Guid.NewGuid().ToString("N")[..8]
+            : id.Trim();
+        BookCopy copy = BookCopy.Create(copyId, isbn, title, year, author);
 
         _store.AddCopy(copy);
         OnChanged(LibraryChangeKind.BookAdded, copy.Id);
         return copy;
+    }
+
+    public bool RemoveBook(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+
+        BookCopy? copy = _store.GetCopyById(id);
+
+        if (copy is null)
+        {
+            return false;
+        }
+
+        if (copy.IsIssued || HasOpenLoan(id))
+        {
+            throw new DomainException(
+                $"Примірник {copy.Id} виданий читачеві, тому його не можна видалити.");
+        }
+
+        _store.RemoveCopy(id);
+        return true;
+    }
+
+    private bool HasOpenLoan(string copyId)
+    {
+        return _store.ListLoans().Any(loan =>
+            loan.Status == LoanStatus.Open &&
+            string.Equals(loan.BookCopyId, copyId, StringComparison.OrdinalIgnoreCase));
     }
 
     public Loan IssueCopy(string copyId, string readerId)

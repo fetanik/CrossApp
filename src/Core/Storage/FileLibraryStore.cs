@@ -161,6 +161,21 @@ public sealed class FileLibraryStore : ILibraryStore
         Flush();
     }
 
+    public bool RemoveCopy(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+
+        EnsureLoaded();
+
+        if (!_copies.Remove(id))
+        {
+            return false;
+        }
+
+        Flush();
+        return true;
+    }
+
     public IReadOnlyList<Loan> ListLoans()
     {
         EnsureLoaded();

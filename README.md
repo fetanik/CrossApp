@@ -655,3 +655,139 @@ CSV має спільний заголовок `kind,id,isbn,title,year,author,i
 5. якщо заміна не вдалася — прибрати тимчасовий файл.
 
 Порожня колекція записується як порожні списки `copies` і `loans` (або лише заголовок CSV).
+
+## Лабораторна робота №10
+
+Тема: Minimal API — CRUD над Core, валідація, OpenAPI і Scalar.
+
+Мета: віддати бібліотечні примірники через HTTP, не виносячи доменні правила з `Core` і не чіпаючи Cli.
+
+### Що додано
+
+Проєкт `src/Api` — ASP.NET Core Minimal API, `net10.0`. Контролерів немає. Маршрути зібрані в `BookEndpoints` через `MapGroup("/api/books")`.
+
+```text
+src/Api/
+├── Program.cs
+├── Api.http
+├── Contracts/
+├── Endpoints/BookEndpoints.cs
+├── Services/BookCatalog.cs
+├── Validation/
+├── Errors/
+├── OpenApi/BookOpenApiTransformer.cs
+└── requests/
+tests/Api.Tests/
+```
+
+Залежності:
+
+```text
+Api → Core
+Cli → Core
+Core.Tests → Core, Cli
+Api.Tests → Api
+```
+
+`Core` як і раніше не знає про HTTP. Файлові сховища лабораторної №9 лишилися в Cli. API для демонстрації тримає окреме порожнє `InMemoryLibraryStore` як Singleton. Усі операції каталогу проходять через `BookCatalog`, який бере `lock` на час читання або зміни, тож паралельні HTTP-запити не ламають словник. `LendingService` отримується з DI, не зі статичного поля.
+
+### Контракт
+
+Один HTTP-ресурс — один `BookCopy`, а не книга з лічильником примірників. Окремої доменної сутності «книга з copies» немає, тому поле `copies` у відповіді — це кількість уже збережених примірників із тим самим ISBN. У запиті `copies` або відсутнє, або дорівнює 1: один виклик створює або змінює один фізичний примірник. `isIssued` є лише у відповіді. PUT змінює ISBN, назву, автора і рік, зберігає `id` і не скидає видачу читачеві.
+
+`BookDto`: `id`, `isbn`, `title`, `author`, `year`, `copies`, `isIssued`.
+
+`SaveBookRequest`: `id` (необов'язковий), `isbn`, `title`, `author`, `year`, `copies`.
+
+JSON у camelCase.
+
+Обмеження лише на межі API, Core їх не дублює:
+
+| Поле | Правило |
+|---|---|
+| `id` | якщо є: без пробілів, до 64 символів |
+| `isbn` | обов'язковий, до 32 символів |
+| `title` | обов'язкова, до 300 символів |
+| `author` | обов'язковий в API, до 200 символів. У Core автор досі може бути порожнім |
+| `year` | від 1 до 9999. У Core як і раніше достатньо `year > 0` |
+| `copies` | `null` або `1` |
+
+### Маршрути
+
+| Метод і шлях | Успіх | Інші коди |
+|---|---|---|
+| `GET /health` | 200 `{ "status": "ok" }` | |
+| `GET /api/books` | 200, масив | |
+| `GET /api/books?author=` | 200, масив | |
+| `GET /api/books?page=&pageSize=&search=` | 200, `{ "items", "total" }` | 400, якщо `page < 1` або `pageSize` поза 1…100 |
+| `GET /api/books/{id}` | 200 | 404 |
+| `POST /api/books` | 201 і заголовок `Location` | 400, 409 |
+| `PUT /api/books/{id}` | 200 | 400, 404 |
+| `DELETE /api/books/{id}` | 204 | 404, 409 |
+
+`author` шукає підрядок в імені автора. `search` шукає підрядок у назві, авторі та ISBN. Сортування стабільне: назва, потім `id`, обидва порівняння порядкові. `total` рахується після фільтра і до `Skip`/`Take`. Типові значення пагінації: `page=1`, `pageSize=20`, максимум `100`. Пагінована форма вмикається, якщо передано `page`, `pageSize` або `search`. Сам `author` лишає відповідь масивом.
+
+### Валідація, помилки, OpenAPI
+
+`SaveBookRequestValidator` — FluentValidation 11. Фільтр `SaveBookValidationFilter` стоїть на POST і PUT через `AddEndpointFilter`. Помилки — `ValidationProblemDetails` з полем `errors` і HTTP 400. Порожнє тіло, зіпсований JSON і хибний тип поля перехоплює `SafeExceptionHandler` і теж повертає 400 без stack trace, шляхів і назв класів винятків. Неочікувана помилка — 500 із загальним `ProblemDetails`; подробиці лише в журналі.
+
+`DomainException` обробляє `DomainExceptionHandler` і повертає 409. Відтворювані випадки: повторний POST із тим самим `id` (примірник уже є) і DELETE примірника, який зараз виданий читачеві. Друге правило стоїть у `LendingService.RemoveBook`, щоб не лишити відкриту видачу без примірника.
+
+OpenAPI і Scalar увімкнені лише в Development:
+
+```text
+http://localhost:5080/openapi/v1.json
+http://localhost:5080/scalar/v1
+```
+
+Описи `author`, `page`, `pageSize` і `search` додає `BookOpenApiTransformer` (`AddOpenApiOperationTransformer`). Swagger UI немає.
+
+### Команди
+
+Збірка і тести з кореня `CrossApp`:
+
+```powershell
+dotnet restore
+dotnet build
+dotnet test
+dotnet test tests/Core.Tests
+dotnet test tests/Api.Tests
+```
+
+Запуск API. Порт зафіксовано в `src/Api/Properties/launchSettings.json`.
+
+```powershell
+dotnet run --project src/Api --urls http://localhost:5080
+```
+
+Cli, як і раніше:
+
+```powershell
+dotnet run --project src/Cli --framework net10.0 -- report-empty
+```
+
+Приклади `curl.exe` нижче розраховані на вже запущений API. Тіла лежать у `src/Api/requests`, щоб не екранувати лапки в PowerShell.
+
+```powershell
+curl.exe -s http://localhost:5080/health
+curl.exe -s http://localhost:5080/api/books
+curl.exe -s -D - -o create-body.json -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/create-book.json"
+curl.exe -s http://localhost:5080/api/books/demo-copy
+curl.exe -s -X PUT http://localhost:5080/api/books/demo-copy -H "Content-Type: application/json" --data-binary "@src/Api/requests/update-book.json"
+curl.exe -s -o NUL -w "%{http_code}" -X PUT http://localhost:5080/api/books/demo-copy -H "Content-Type: application/json" --data-binary "@src/Api/requests/empty-title.json"
+curl.exe -s -o NUL -w "%{http_code}" -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/invalid-book.json"
+curl.exe -s -o NUL -w "%{http_code}" -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/wrong-year-type.json"
+curl.exe -s -o NUL -w "%{http_code}" -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data " "
+chcp 65001 | Out-Null
+curl.exe -s -G "http://localhost:5080/api/books" --data-urlencode "author=Шевченко"
+curl.exe -s -G "http://localhost:5080/api/books" --data-urlencode "page=1" --data-urlencode "pageSize=20"
+curl.exe -s -G "http://localhost:5080/api/books" --data-urlencode "search=Кобзар"
+curl.exe -s -o NUL -w "%{http_code}" -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/create-book.json"
+curl.exe -s -o NUL -w "%{http_code}" -X DELETE http://localhost:5080/api/books/demo-copy
+curl.exe -s -o NUL -w "%{http_code}" http://localhost:5080/api/books/demo-copy
+```
+
+Очікувані коди за порядком запитів, де команда друкує лише код: 400, 400, 400, 400, 409, 204, 404. Перші чотири команди друкують тіло: health `ok`, список, створена книга з `Location`, потім оновлена книга.
+
+Повторний POST того самого `create-book.json` дає 409, бо `id` вже зайнятий. Видалення виданого примірника теж дає 409; через сам HTTP видати книгу не можна, це перевіряє інтеграційний тест, який кладе виданий `BookCopy` у тестове сховище.
+

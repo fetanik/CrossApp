@@ -1,0 +1,66 @@
+@baseUrl = http://localhost:5080
+@bookId = demo-copy
+
+### 1. Health
+GET {{baseUrl}}/health
+
+### 2. Список примірників
+GET {{baseUrl}}/api/books
+
+### 3. Створити примірник
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+< ./requests/create-book.json
+
+### 4. Отримати примірник за id
+GET {{baseUrl}}/api/books/{{bookId}}
+
+### 5. Повна заміна бібліографічних даних
+PUT {{baseUrl}}/api/books/{{bookId}}
+Content-Type: application/json
+
+< ./requests/update-book.json
+
+### 6. PUT з порожньою назвою — 400
+PUT {{baseUrl}}/api/books/{{bookId}}
+Content-Type: application/json
+
+< ./requests/empty-title.json
+
+### 7. POST з кількома невалідними полями — 400
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+< ./requests/invalid-book.json
+
+### 8. POST з порожнім тілом — 400
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+### 9. POST з неправильним типом року — 400
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+< ./requests/wrong-year-type.json
+
+### 10. Фільтр за автором
+GET {{baseUrl}}/api/books?author=Шевченко
+
+### 11. Пагінація
+GET {{baseUrl}}/api/books?page=1&pageSize=20
+
+### 12. Пошук
+GET {{baseUrl}}/api/books?search=Кобзар
+
+### 13. Повторне створення з тим самим id — 409
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+< ./requests/create-book.json
+
+### 14. Видалити примірник
+DELETE {{baseUrl}}/api/books/{{bookId}}
+
+### 15. Прочитати видалений примірник — 404
+GET {{baseUrl}}/api/books/{{bookId}}

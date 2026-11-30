@@ -60,6 +60,13 @@ public sealed class InMemoryLibraryStore : ILibraryStore
         _copies[copy.Id] = copy;
     }
 
+    public bool RemoveCopy(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+
+        return _copies.Remove(id);
+    }
+
     public IReadOnlyList<Loan> ListLoans() =>
         _loans.Values.ToList();
 

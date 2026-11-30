@@ -12,6 +12,8 @@ public interface ILibraryStore
 
     void UpdateCopy(BookCopy copy);
 
+    bool RemoveCopy(string id);
+
     IReadOnlyList<BookCopy> FindCopies(
         Func<BookCopy, bool> predicate);
 
