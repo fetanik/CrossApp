@@ -1,0 +1,260 @@
+@page "/books/new"
+@page "/books/{Id}"
+
+@using Web.Contracts
+@using Web.Services
+@using Microsoft.AspNetCore.Components.Forms
+
+@inject BooksApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>@(IsEdit ? "Редагування книги" : "Додавання книги")</PageTitle>
+
+<h1>@(IsEdit ? "Редагування книги" : "Додавання книги")</h1>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">
+        @error
+    </div>
+}
+
+@if (loading)
+{
+    <p>Завантаження...</p>
+}
+else if (editContext is not null)
+{
+    <EditForm EditContext="editContext"
+              OnSubmit="SaveAsync"
+              FormName="BookForm">
+
+        <DataAnnotationsValidator />
+
+        <div class="mb-3">
+            <label class="form-label">
+                Інвентарний номер
+            </label>
+
+            <InputText class="form-control"
+                       @bind-Value="model.Id"
+                       disabled="@IsEdit" />
+
+            <ValidationMessage For="@(() => model.Id)" />
+
+            @if (!IsEdit)
+            {
+                <small class="text-muted">
+                    Необов'язкове поле.
+                </small>
+            }
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">ISBN</label>
+
+            <InputText class="form-control"
+                       @bind-Value="model.Isbn" />
+
+            <ValidationMessage For="@(() => model.Isbn)" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Назва книги</label>
+
+            <InputText class="form-control"
+                       @bind-Value="model.Title" />
+
+            <ValidationMessage For="@(() => model.Title)" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Автор</label>
+
+            <InputText class="form-control"
+                       @bind-Value="model.Author" />
+
+            <ValidationMessage For="@(() => model.Author)" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Рік видання</label>
+
+            <InputNumber class="form-control"
+                         @bind-Value="model.Year" />
+
+            <ValidationMessage For="@(() => model.Year)" />
+        </div>
+
+        <ValidationSummary />
+
+        <button type="submit"
+                class="btn btn-primary"
+                disabled="@saving">
+
+            @(saving ? "Збереження..." : "Зберегти")
+
+        </button>
+
+        <a class="btn btn-secondary" href="/books">
+            Скасувати
+        </a>
+
+    </EditForm>
+}
+else
+{
+    <a class="btn btn-secondary" href="/books">
+        Повернутися до каталогу
+    </a>
+}
+
+@code {
+    [Parameter]
+    public string? Id { get; set; }
+
+    private bool IsEdit => !string.IsNullOrEmpty(Id);
+
+    private BookFormModel model = new();
+
+    private EditContext? editContext;
+    private ValidationMessageStore? serverErrors;
+
+    private bool loading;
+    private bool saving;
+    private string? error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        loading = true;
+        error = null;
+        editContext = null;
+        serverErrors = null;
+        model = new BookFormModel();
+
+        try
+        {
+            if (IsEdit)
+            {
+                var book = await Api.FindAsync(Id!);
+
+                if (book is null)
+                {
+                    error = "Книгу не знайдено.";
+                    return;
+                }
+
+                model = new BookFormModel
+                {
+                    Id = book.Id,
+                    Isbn = book.Isbn,
+                    Title = book.Title,
+                    Author = book.Author ?? "",
+                    Year = book.Year,
+                    Copies = 1
+                };
+            }
+
+            editContext = new EditContext(model);
+
+            serverErrors =
+                new ValidationMessageStore(editContext);
+        }
+        catch (HttpRequestException ex)
+        {
+            error = ex.StatusCode is null
+                ? "API недоступний. Перевірте, чи запущено сервер API."
+                : $"API повернув помилку {(int)ex.StatusCode.Value}.";
+        }
+        catch (OperationCanceledException)
+        {
+            error = "Сервер не відповів вчасно.";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            error = "Не вдалося прочитати відповідь API.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving || editContext is null ||
+            serverErrors is null)
+        {
+            return;
+        }
+
+        error = null;
+
+        serverErrors.Clear();
+        editContext.NotifyValidationStateChanged();
+
+        if (!editContext.Validate())
+        {
+            return;
+        }
+
+        saving = true;
+
+        try
+        {
+            if (string.IsNullOrEmpty(model.Id))
+            {
+                model.Id = null;
+            }
+
+            model.Copies = 1;
+
+            ApiResult result;
+
+            if (IsEdit)
+            {
+                result = await Api.UpdateAsync(Id!, model);
+            }
+            else
+            {
+                result = await Api.CreateAsync(model);
+            }
+
+            if (result.Ok)
+            {
+                Navigation.NavigateTo("/books");
+                return;
+            }
+
+            error = result.Message;
+
+            if (result.Errors is not null)
+            {
+                foreach (var item in result.Errors)
+                {
+                    string fieldName =
+                        item.Key.ToLowerInvariant() switch
+                        {
+                            "id" => nameof(model.Id),
+                            "isbn" => nameof(model.Isbn),
+                            "title" => nameof(model.Title),
+                            "author" => nameof(model.Author),
+                            "year" => nameof(model.Year),
+                            "copies" => nameof(model.Copies),
+                            _ => ""
+                        };
+
+                    serverErrors.Add(
+                        new FieldIdentifier(model, fieldName),
+                        item.Value);
+                }
+
+                editContext.NotifyValidationStateChanged();
+            }
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

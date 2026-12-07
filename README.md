@@ -886,3 +886,77 @@ dotnet ef database update --project src/Infrastructure --startup-project src/Api
 
 Файли `*.db`, `*.db-shm`, `*.db-wal` є в `.gitignore`. Каталог `src/Infrastructure/Migrations` у Git потрапляє.
 
+
+## Лабораторна робота №12 — Blazor-клієнт до власного API
+
+Реалізовано вебінтерфейс бібліотеки на основі Blazor Web App у режимі Interactive Server (.NET 10).
+
+### Функціональність
+
+- Перегляд каталогу книг.
+- Створення та редагування книг.
+- Пошук за автором.
+- Відображення кількості примірників.
+- Локальна валідація через Data Annotations.
+- Відображення серверних помилок 400, 404 та 409.
+- Обробка недоступності API.
+- Збереження даних у SQLite після перезапуску.
+
+### Архітектура
+
+Web взаємодіє з Api через типізований HttpClient (BooksApiClient). Проєкт Web не залежить від Infrastructure та не має прямого доступу до бази даних.
+
+У режимі Interactive Server C#-код виконується на сервері Web, а оновлення інтерфейсу передаються браузеру через SignalR.
+
+CORS налаштовано для підтримки міжджерельних браузерних запитів. Для server-to-server запитів у режимі Interactive Server CORS не потрібен.
+
+### Запуск
+
+Термінал 1 — API:
+
+```powershell
+dotnet run --project src/Api --urls http://localhost:5080
+```
+
+Термінал 2 — Web:
+
+```powershell
+dotnet run --project src/Web --urls http://localhost:5090
+```
+
+Адреси:
+
+- Web: http://localhost:5090
+- Каталог: http://localhost:5090/books
+- API: http://localhost:5080/api/books
+- Scalar: http://localhost:5080/scalar/v1
+
+### Конфігурація
+
+| Файл | Ключ | Значення |
+|---|---|---|
+| src/Web/appsettings.json | Api:BaseUrl | http://localhost:5080 |
+| src/Api/appsettings.json | Cors:WebOrigin | http://localhost:5090 |
+
+### Маршрути
+
+| Сторінка | Маршрут UI | Виклик API | HTTP-статус |
+|---|---|---|---|
+| Каталог | /books | GET /api/books | 200 |
+| Пошук | /books | GET /api/books?author=... | 200 |
+| Створення | /books/new | POST /api/books | 201 |
+| Редагування | /books/{id} | GET /api/books/{id} | 200 |
+| Збереження змін | /books/{id} | PUT /api/books/{id} | 200 |
+| Некоректні дані | Форма книги | POST або PUT | 400 |
+| Неіснуюча книга | /books/{id} | GET /api/books/{id} | 404 |
+
+### Скріншот каталогу
+
+![Каталог книг](docs/lab12-catalog.png)
+
+### Перевірка
+
+```powershell
+dotnet build
+dotnet test
+```

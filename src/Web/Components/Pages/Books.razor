@@ -1,0 +1,128 @@
+@page "/books"
+@using Web.Contracts
+@using Web.Services
+@inject BooksApiClient Api
+
+<PageTitle>Каталог книг</PageTitle>
+
+<h1>Каталог книг</h1>
+
+<div class="mb-3">
+    <a class="btn btn-primary" href="/books/new">
+        Додати книгу
+    </a>
+</div>
+
+<div class="input-group mb-3">
+    <input class="form-control"
+           placeholder="Пошук за автором"
+           @bind="author" />
+
+    <button class="btn btn-primary"
+            @onclick="LoadBooksAsync">
+        Знайти
+    </button>
+
+    <button class="btn btn-secondary"
+            @onclick="ResetSearchAsync">
+        Скинути
+    </button>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">
+        @error
+    </div>
+}
+else if (books is null)
+{
+    <p>Завантаження...</p>
+}
+else if (books.Count == 0)
+{
+    <p>Книг не знайдено.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-bordered">
+            <thead>
+                <tr>
+                    <th>ISBN</th>
+                    <th>Назва</th>
+                    <th>Автор</th>
+                    <th>Рік</th>
+                    <th>Примірники</th>
+                    <th>Дії</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                @foreach (var book in books)
+                {
+                    <tr>
+                        <td>@book.Isbn</td>
+                        <td>@book.Title</td>
+                        <td>@book.Author</td>
+                        <td>@book.Year</td>
+                        <td>@book.Copies</td>
+                        <td>
+                            <a class="btn btn-sm btn-outline-primary"
+                               href="@($"/books/{Uri.EscapeDataString(book.Id)}")">
+                                Редагувати
+                            </a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<BookModel>? books;
+    private string? error;
+    private string author = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadBooksAsync();
+    }
+
+    private async Task LoadBooksAsync()
+    {
+        error = null;
+        books = null;
+
+        try
+        {
+            var items = await Api.ListAsync(author);
+
+            books = items
+                .GroupBy(book => book.Isbn)
+                .Select(group => group.First())
+                .ToList();
+        }
+        catch (HttpRequestException ex)
+        {
+            error = ex.StatusCode is null
+                ? "API недоступний. Перевірте, чи запущено сервер API."
+                : $"API повернув помилку {(int)ex.StatusCode.Value}.";
+        }
+        catch (OperationCanceledException)
+        {
+            error = "Сервер не відповів вчасно.";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            error = "Не вдалося прочитати відповідь API.";
+        }
+    }
+
+    private async Task ResetSearchAsync()
+    {
+        author = "";
+        await LoadBooksAsync();
+    }
+}

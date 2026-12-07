@@ -19,6 +19,19 @@ string connectionString = SqliteDatabasePath.Resolve(
     builder.Configuration.GetConnectionString("AppDb"),
     builder.Environment.ContentRootPath);
 
+string webOrigin = builder.Configuration["Cors:WebOrigin"]
+    ?? throw new InvalidOperationException("Не задано Cors:WebOrigin");
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("web", policy =>
+    {
+        policy.WithOrigins(webOrigin)
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 builder.Services.AddExceptionHandler<SafeExceptionHandler>();
@@ -45,6 +58,9 @@ app.Logger.LogInformation(
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseCors("web");
 
 if (app.Environment.IsDevelopment())
 {
