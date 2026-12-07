@@ -11,12 +11,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Api.Tests;
 
+[Collection("Api sequential")]
 public class BookApiTests
 {
     [Fact]
     public async Task Post_ValidBook_Returns201_AndGetByLocationReturns200()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage created = await client.PostAsJsonAsync("/api/books", ValidBody("kobzar-1"));
@@ -38,7 +39,7 @@ public class BookApiTests
     [Fact]
     public async Task GetList_Returns200()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         await client.PostAsJsonAsync("/api/books", ValidBody("list-1"));
 
@@ -53,7 +54,7 @@ public class BookApiTests
     [Fact]
     public async Task GetMissing_Returns404()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage response = await client.GetAsync("/api/books/missing-book");
@@ -64,7 +65,7 @@ public class BookApiTests
     [Fact]
     public async Task Post_InvalidBook_Returns400WithFieldErrors()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage response = await client.PostAsJsonAsync("/api/books", new
@@ -90,7 +91,7 @@ public class BookApiTests
     [Fact]
     public async Task Post_WrongJsonType_Returns400()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         using var content = new StringContent(
             """
@@ -108,7 +109,7 @@ public class BookApiTests
     [Fact]
     public async Task Post_EmptyBody_Returns400()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         using var content = new StringContent("", Encoding.UTF8, "application/json");
 
@@ -121,8 +122,9 @@ public class BookApiTests
     [Fact]
     public async Task Put_ValidBook_Returns200_AndKeepsIdAndIssueState()
     {
-        await using var factory = new WebApplicationFactory<Program>();
-        ILibraryStore store = factory.Services.GetRequiredService<ILibraryStore>();
+        await using var factory = new ApiFactory();
+        using IServiceScope scope = factory.Services.CreateScope();
+        ILibraryStore store = scope.ServiceProvider.GetRequiredService<ILibraryStore>();
         BookCopy issued = BookCopy.Create("issued-edit", "9786170000777", "Стара назва", 2001, "Автор");
         issued.Issue();
         store.AddCopy(issued);
@@ -148,7 +150,7 @@ public class BookApiTests
     [Fact]
     public async Task Put_MissingBook_Returns404()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage response = await client.PutAsJsonAsync("/api/books/missing-book", new
@@ -166,7 +168,7 @@ public class BookApiTests
     [Fact]
     public async Task Put_EmptyTitle_Returns400()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         await client.PostAsJsonAsync("/api/books", ValidBody("put-1"));
 
@@ -187,7 +189,7 @@ public class BookApiTests
     [Fact]
     public async Task Delete_ExistingBook_Returns204_ThenGetReturns404()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         await client.PostAsJsonAsync("/api/books", ValidBody("delete-1"));
 
@@ -201,11 +203,12 @@ public class BookApiTests
     [Fact]
     public async Task Get_PagingAndSearch_ReturnPagedShape()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
-        await client.PostAsJsonAsync("/api/books", ValidBody("page-1", "Альфа", "Іван Франко"));
-        await client.PostAsJsonAsync("/api/books", ValidBody("page-2", "Бета", "Леся Українка"));
-        await client.PostAsJsonAsync("/api/books", ValidBody("page-3", "Гамма", "Іван Франко"));
+        // Різні книги мають різні ISBN: з лабораторної №11 ISBN унікальний у таблиці Books.
+        await client.PostAsJsonAsync("/api/books", ValidBody("page-1", "Альфа", "Іван Франко", "9786170001001"));
+        await client.PostAsJsonAsync("/api/books", ValidBody("page-2", "Бета", "Леся Українка", "9786170001002"));
+        await client.PostAsJsonAsync("/api/books", ValidBody("page-3", "Гамма", "Іван Франко", "9786170001003"));
 
         HttpResponseMessage page = await client.GetAsync("/api/books?page=1&pageSize=2");
         JsonElement paged = await ReadJson(page);
@@ -232,7 +235,7 @@ public class BookApiTests
     [Fact]
     public async Task Post_DuplicateId_Returns409()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
         await client.PostAsJsonAsync("/api/books", ValidBody("same-id"));
 
@@ -247,8 +250,9 @@ public class BookApiTests
     [Fact]
     public async Task Delete_IssuedCopy_Returns409()
     {
-        await using var factory = new WebApplicationFactory<Program>();
-        ILibraryStore store = factory.Services.GetRequiredService<ILibraryStore>();
+        await using var factory = new ApiFactory();
+        using IServiceScope scope = factory.Services.CreateScope();
+        ILibraryStore store = scope.ServiceProvider.GetRequiredService<ILibraryStore>();
         BookCopy copy = BookCopy.Create("issued-1", "9786170000666", "На руках", 2010, "Автор");
         copy.Issue();
         store.AddCopy(copy);
@@ -264,7 +268,7 @@ public class BookApiTests
     [Fact]
     public async Task OpenApiAndScalar_AreAvailableInDevelopment_AndHiddenInProduction()
     {
-        await using var development = new WebApplicationFactory<Program>();
+        await using var development = new ApiFactory();
         HttpClient devClient = development.CreateClient();
         HttpResponseMessage openApi = await devClient.GetAsync("/openapi/v1.json");
         HttpResponseMessage scalar = await devClient.GetAsync("/scalar/v1");
@@ -276,7 +280,7 @@ public class BookApiTests
         Assert.Contains("pageSize", document);
         Assert.Contains("search", document);
 
-        await using var production = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        await using var production = new ApiFactory().WithWebHostBuilder(builder =>
             builder.UseEnvironment("Production"));
         HttpClient prodClient = production.CreateClient();
 
@@ -285,9 +289,43 @@ public class BookApiTests
     }
 
     [Fact]
+    public async Task Post_TwoCopiesWithSameIsbn_BothStayUntilEachIsDeleted()
+    {
+        await using var factory = new ApiFactory();
+        HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage first = await client.PostAsJsonAsync(
+            "/api/books",
+            ValidBody("copy-a", "Кобзар", "Тарас Шевченко", "9786170002222"));
+        HttpResponseMessage second = await client.PostAsJsonAsync(
+            "/api/books",
+            ValidBody("copy-b", "Кобзар", "Тарас Шевченко", "9786170002222"));
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+
+        BookDto? left = await (await client.GetAsync("/api/books/copy-a")).Content.ReadFromJsonAsync<BookDto>();
+        BookDto? right = await (await client.GetAsync("/api/books/copy-b")).Content.ReadFromJsonAsync<BookDto>();
+        Assert.NotNull(left);
+        Assert.NotNull(right);
+        Assert.Equal(2, left.Copies);
+        Assert.Equal(2, right.Copies);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/books/copy-a")).StatusCode);
+
+        HttpResponseMessage after = await client.GetAsync("/api/books/copy-b");
+        BookDto? remaining = await after.Content.ReadFromJsonAsync<BookDto>();
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        Assert.NotNull(remaining);
+        Assert.Equal("copy-b", remaining.Id);
+        Assert.Equal(1, remaining.Copies);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/books/copy-a")).StatusCode);
+    }
+
+    [Fact]
     public async Task Health_ReturnsOk()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new ApiFactory();
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage response = await client.GetAsync("/health");
@@ -297,10 +335,14 @@ public class BookApiTests
         Assert.Equal("ok", body.GetProperty("status").GetString());
     }
 
-    private static object ValidBody(string id, string title = "Кобзар", string author = "Тарас Шевченко") => new
+    private static object ValidBody(
+        string id,
+        string title = "Кобзар",
+        string author = "Тарас Шевченко",
+        string isbn = "9786170000101") => new
     {
         id,
-        isbn = "9786170000101",
+        isbn,
         title,
         author,
         year = 1840,

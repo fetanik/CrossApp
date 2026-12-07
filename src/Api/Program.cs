@@ -6,18 +6,27 @@ using Api.Services;
 using Api.Validation;
 using Core.Abstractions;
 using Core.Services;
-using Core.Storage;
 using FluentValidation;
+using Infrastructure;
+using Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+string connectionString = SqliteDatabasePath.Resolve(
+    builder.Configuration.GetConnectionString("AppDb"),
+    builder.Environment.ContentRootPath);
+
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 builder.Services.AddExceptionHandler<SafeExceptionHandler>();
-builder.Services.AddSingleton<ILibraryStore, InMemoryLibraryStore>();
-builder.Services.AddSingleton<LendingService>();
-builder.Services.AddSingleton<BookCatalog>();
+builder.Services.AddDbContext<AppDbContext>(
+    options => options.UseSqlite(connectionString));
+builder.Services.AddScoped<ILibraryStore, EfLibraryStore>();
+builder.Services.AddScoped<LendingService>();
+builder.Services.AddScoped<BookCatalog>();
 builder.Services.AddScoped<IValidator<SaveBookRequest>, SaveBookRequestValidator>();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -30,11 +39,21 @@ builder.Services.AddOpenApi(options =>
 
 var app = builder.Build();
 
+app.Logger.LogInformation(
+    "Файл бази SQLite: {Path}",
+    new SqliteConnectionStringBuilder(connectionString).DataSource);
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
+    using (IServiceScope scope = app.Services.CreateScope())
+    {
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.Database.Migrate();
+    }
+
     app.MapOpenApi();
     app.MapScalarApiReference();
 }

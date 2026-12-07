@@ -791,3 +791,98 @@ curl.exe -s -o NUL -w "%{http_code}" http://localhost:5080/api/books/demo-copy
 
 Повторний POST того самого `create-book.json` дає 409, бо `id` вже зайнятий. Видалення виданого примірника теж дає 409; через сам HTTP видати книгу не можна, це перевіряє інтеграційний тест, який кладе виданий `BookCopy` у тестове сховище.
 
+## Лабораторна робота №11
+
+Тема: EF Core і SQLite. Міграції, зв'язок 1:N, заміна файлового сховища в API.
+
+У домені як і раніше немає окремої сутності «книга»: картка і примірник живуть у `BookCopy`. Розділення на дві таблиці зроблене лише в `Infrastructure`. HTTP-контракт лабораторної №10 не змінювався. Cli і далі працює через `InMemoryLibraryStore` і `FileLibraryStore`.
+
+```text
+Api → Infrastructure → Core
+Api → Core
+```
+
+`Core` не посилається на Infrastructure і не має пакетів Entity Framework Core.
+
+### Таблиці
+
+| Таблиця | Зміст |
+|---|---|
+| `Books` | картка книги: `Id`, унікальний `Isbn`, `Title`, `Author`, `Year` |
+| `Copies` | фізичний примірник: `Id` (інвентарний номер), `BookId`, `IsIssued` |
+| `Loans` | видача читачеві, бо `ILibraryStore` зберігає і видачі. Без каскаду на примірники |
+
+Один рядок `Books` може мати багато рядків `Copies`. Однаковий ISBN для другого примірника не є помилкою: новий примірник отримує той самий `BookId`. Помилка 409 лишається для повторного `id` примірника. `DELETE /api/books/{id}` видаляє один примірник. Якщо це був останній, порожня картка книги теж прибирається. Каскад `ON DELETE CASCADE` спрацьовує, коли видаляють саму книгу, і не чіпає сусідні примірники під час звичайного DELETE.
+
+Рядок підключення — `ConnectionStrings:AppDb` у `src/Api/appsettings.json`:
+
+```json
+"ConnectionStrings": {
+  "AppDb": "Data Source=data/app.db"
+}
+```
+
+Відносний шлях збирається від `ContentRootPath` через `Path.Combine` і `Path.GetFullPath`. Каталог створюється, якщо його немає. `appsettings.Development.json`, `appsettings.Production.json` і змінна `ConnectionStrings__AppDb` перекривають базове значення, як і решта конфігурації хоста.
+
+Файл демонстраційної бази, коли API запускають з кореня репозиторія:
+
+```text
+C:\dev\CrossApp\src\Api\data\app.db
+```
+
+`Database.Migrate()` викликається лише в Development. У Production міграцію застосовують командою `dotnet ef database update`. `EnsureCreated` не використовується.
+
+`AppDbContext`, `LendingService`, `BookCatalog` і `EfLibraryStore` зареєстровані як Scoped. Singleton не тримає `DbContext`.
+
+### dotnet-ef
+
+```powershell
+dotnet tool install --global dotnet-ef --version 10.0.15
+dotnet ef migrations add InitialCreate --project src/Infrastructure --startup-project src/Api
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations list --project src/Infrastructure --startup-project src/Api
+```
+
+`AppDbContextFactory` читає той самий `src/Api/appsettings.json` і той самий каталог `src/Api`, тому команда міграції і запуск API відкривають один файл. Фабрика потрібна, бо інакше `dotnet ef` піднімає Kestrel і зупиняється на `app.Run()`.
+
+### Запуск і Scalar
+
+```powershell
+dotnet run --project src/Api --launch-profile http
+```
+
+```text
+http://localhost:5080/scalar/v1
+http://localhost:5080/openapi/v1.json
+```
+
+Приклади для вже запущеного API. Перший блок перевіряє збереження після перезапуску: зупиніть процес після PUT, запустіть API знову і виконайте GET.
+
+```powershell
+curl.exe -s http://localhost:5080/health
+curl.exe -s -D - -o create-body.json -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/create-book.json"
+curl.exe -s http://localhost:5080/api/books/demo-copy
+curl.exe -s -X PUT http://localhost:5080/api/books/demo-copy -H "Content-Type: application/json" --data-binary "@src/Api/requests/update-book.json"
+curl.exe -s http://localhost:5080/api/books/demo-copy
+curl.exe -s -o NUL -w "%{http_code}" -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/invalid-book.json"
+curl.exe -s -D - -o NUL -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/create-book.json"
+curl.exe -s -D - -o copy2.json -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@src/Api/requests/create-second-copy.json"
+curl.exe -s http://localhost:5080/api/books/demo-copy-2
+curl.exe -s -o NUL -w "%{http_code}" -X DELETE http://localhost:5080/api/books/demo-copy
+curl.exe -s -o NUL -w "%{http_code}" http://localhost:5080/api/books/demo-copy
+curl.exe -s http://localhost:5080/api/books/demo-copy-2
+```
+
+Другий POST `create-book.json` дає 409. `create-second-copy.json` має той самий ISBN і інший `id`: у `Books` лишається один рядок, у `Copies` — два. Видалення `demo-copy` не видаляє `demo-copy-2`. Якщо перед другим примірником вже був PUT, відповідь і наступний GET показують назву зі спільної картки `Books`, а не окремий текст із другого JSON.
+
+### Скидання демонстраційної бази
+
+Зупиніть API. Видаліть лише файл SQLite, не каталог `data` в корені репозиторія (там лежать JSON-фікстури):
+
+```powershell
+Remove-Item src\Api\data\app.db, src\Api\data\app.db-shm, src\Api\data\app.db-wal -ErrorAction SilentlyContinue
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+```
+
+Файли `*.db`, `*.db-shm`, `*.db-wal` є в `.gitignore`. Каталог `src/Infrastructure/Migrations` у Git потрапляє.
+

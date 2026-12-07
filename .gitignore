@@ -494,3 +494,8 @@ publish-linux/
 # Fixtures in /data remain tracked.
 secrets.json
 appsettings.*.local.json
+
+# Lab 11: SQLite runtime files. Migrations under src/Infrastructure/Migrations stay tracked.
+*.db
+*.db-shm
+*.db-wal

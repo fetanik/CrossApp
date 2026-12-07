@@ -1,66 +1,134 @@
 @baseUrl = http://localhost:5080
 @bookId = demo-copy
 
-### 1. Health
+### 1. Health — 200 OK
 GET {{baseUrl}}/health
 
-### 2. Список примірників
+
+### 2. Список примірників — 200 OK
 GET {{baseUrl}}/api/books
 
-### 3. Створити примірник
+
+### 3. Створити примірник — 201 Created
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
-< ./requests/create-book.json
+{
+    "id": "demo-copy",
+    "isbn": "9786170000101",
+    "title": "Кобзар",
+    "author": "Тарас Шевченко",
+    "year": 1840,
+    "copies": 1
+}
 
-### 4. Отримати примірник за id
+
+### 4. Отримати примірник за id — 200 OK
 GET {{baseUrl}}/api/books/{{bookId}}
 
-### 5. Повна заміна бібліографічних даних
+
+### 5. Повна заміна бібліографічних даних — 200 OK
 PUT {{baseUrl}}/api/books/{{bookId}}
 Content-Type: application/json
 
-< ./requests/update-book.json
+{
+    "id": "demo-copy",
+    "isbn": "9786170000101",
+    "title": "Кобзар. Видання друге",
+    "author": "Тарас Шевченко",
+    "year": 1840,
+    "copies": 1
+}
 
-### 6. PUT з порожньою назвою — 400
+
+### 6. PUT з порожньою назвою — 400 Bad Request
 PUT {{baseUrl}}/api/books/{{bookId}}
 Content-Type: application/json
 
-< ./requests/empty-title.json
+{
+    "id": "demo-copy",
+    "isbn": "9786170000101",
+    "title": "",
+    "author": "Тарас Шевченко",
+    "year": 1840,
+    "copies": 1
+}
 
-### 7. POST з кількома невалідними полями — 400
+
+### 7. POST з кількома невалідними полями — 400 Bad Request
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
-< ./requests/invalid-book.json
+{
+    "id": "invalid-copy",
+    "isbn": "",
+    "title": "",
+    "author": "",
+    "year": -100,
+    "copies": -5
+}
 
-### 8. POST з порожнім тілом — 400
+
+### 8. POST з порожнім тілом — 400 Bad Request
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
-### 9. POST з неправильним типом року — 400
+
+### 9. POST з неправильним типом року — 400 Bad Request
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
-< ./requests/wrong-year-type.json
+{
+    "id": "wrong-year-copy",
+    "isbn": "9786170000101",
+    "title": "Кобзар",
+    "author": "Тарас Шевченко",
+    "year": "abc",
+    "copies": 1
+}
 
-### 10. Фільтр за автором
+
+### 10. Фільтр за автором — 200 OK
 GET {{baseUrl}}/api/books?author=Шевченко
 
-### 11. Пагінація
+
+### 11. Пагінація — 200 OK
 GET {{baseUrl}}/api/books?page=1&pageSize=20
 
-### 12. Пошук
+
+### 12. Пошук — 200 OK
 GET {{baseUrl}}/api/books?search=Кобзар
 
-### 13. Повторне створення з тим самим id — 409
+
+### 13. Повторне створення з тим самим id — 409 Conflict
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
-< ./requests/create-book.json
+{
+    "id": "demo-copy",
+    "isbn": "9786170000101",
+    "title": "Кобзар",
+    "author": "Тарас Шевченко",
+    "year": 1840,
+    "copies": 1
+}
 
-### 14. Видалити примірник
+
+### 14. Видалити примірник — 204 No Content
 DELETE {{baseUrl}}/api/books/{{bookId}}
 
-### 15. Прочитати видалений примірник — 404
+
+### 15. Прочитати видалений примірник — 404 Not Found
 GET {{baseUrl}}/api/books/{{bookId}}
+
+
+### 16. Перевірити список після видалення — 200 OK
+GET {{baseUrl}}/api/books
+
+
+### 17. Некоректний номер сторінки — 400 Bad Request
+GET {{baseUrl}}/api/books?page=0
+
+
+### 18. Фільтр за неіснуючим автором — 200 OK
+GET {{baseUrl}}/api/books?author=Unknown
