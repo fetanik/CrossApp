@@ -101,8 +101,6 @@ public sealed class BookCatalog
                 request.Author,
                 request.Id);
 
-            // Відповідь береться з бази: другий примірник з тим самим ISBN
-            // показує картку Books, а не окрему назву з тіла запиту.
             return _store.GetCopyById(created.Id) ?? created;
         }
     }

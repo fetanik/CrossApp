@@ -35,9 +35,13 @@
         @error
     </div>
 }
-else if (books is null)
+
+@if (books is null)
 {
-    <p>Завантаження...</p>
+    @if (error is null)
+    {
+        <p>Завантаження...</p>
+    }
 }
 else if (books.Count == 0)
 {
@@ -72,6 +76,11 @@ else
                                href="@($"/books/{Uri.EscapeDataString(book.Id)}")">
                                 Редагувати
                             </a>
+
+                            <button class="btn btn-sm btn-danger"
+                                    @onclick="() => DeleteBookAsync(book.Id)">
+                                Видалити
+                            </button>
                         </td>
                     </tr>
                 }
@@ -124,5 +133,21 @@ else
     {
         author = "";
         await LoadBooksAsync();
+    }
+
+    private async Task DeleteBookAsync(string id)
+    {
+        error = null;
+
+        var result = await Api.DeleteAsync(id);
+
+        if (result.Ok)
+        {
+            await LoadBooksAsync();
+        }
+        else
+        {
+            error = result.Message;
+        }
     }
 }

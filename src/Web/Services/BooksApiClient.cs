@@ -139,4 +139,37 @@ public sealed class BooksApiClient(HttpClient http)
                 "Сервер не відповів вчасно.");
         }
     }
+
+    public async Task<ApiResult> DeleteAsync(
+    string id,
+    CancellationToken ct = default)
+{
+    try
+    {
+        using var response = await http.DeleteAsync(
+            $"api/books/{Uri.EscapeDataString(id)}", ct);
+
+        if (response.IsSuccessStatusCode)
+        {
+            return new ApiResult(true);
+        }
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return new ApiResult(false, "Книгу не знайдено.");
+        }
+
+        return new ApiResult(
+            false,
+            $"Помилка видалення: {(int)response.StatusCode}");
+    }
+    catch (HttpRequestException)
+    {
+        return new ApiResult(false, "API недоступний.");
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return new ApiResult(false, "Час очікування відповіді API вичерпано.");
+    }
+}
 }
