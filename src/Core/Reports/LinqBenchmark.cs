@@ -70,7 +70,7 @@ public static class LinqBenchmark
         return data;
     }
 
-    private static IReadOnlyList<long> Measure(
+    private static List<long> Measure(
         Func<List<ReadingSampleLine>> query)
     {
         var times = new List<long>(MeasuredRuns);

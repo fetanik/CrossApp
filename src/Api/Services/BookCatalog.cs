@@ -80,14 +80,6 @@ public sealed class BookCatalog
         }
     }
 
-    public BookCopy? Find(string id)
-    {
-        lock (_gate)
-        {
-            return _store.GetCopyById(id);
-        }
-    }
-
     public BookCopy Create(SaveBookRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

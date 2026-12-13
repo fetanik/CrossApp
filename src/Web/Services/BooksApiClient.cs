@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Web.Contracts;
 
@@ -7,11 +6,15 @@ namespace Web.Services;
 
 public sealed class BooksApiClient(HttpClient http)
 {
+    private const string BooksPath = "api/v1/books";
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public async Task<List<BookModel>> ListAsync(
         string? author = null,
         CancellationToken ct = default)
     {
-        string url = "api/books";
+        string url = BooksPath;
 
         if (!string.IsNullOrWhiteSpace(author))
         {
@@ -19,7 +22,9 @@ public sealed class BooksApiClient(HttpClient http)
         }
 
         return await http.GetFromJsonAsync<List<BookModel>>(
-            url, ct) ?? [];
+            url,
+            JsonOptions,
+            ct) ?? [];
     }
 
     public async Task<BookModel?> FindAsync(
@@ -27,7 +32,8 @@ public sealed class BooksApiClient(HttpClient http)
         CancellationToken ct = default)
     {
         using var response = await http.GetAsync(
-            $"api/books/{Uri.EscapeDataString(id)}", ct);
+            $"{BooksPath}/{Uri.EscapeDataString(id)}",
+            ct);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -36,19 +42,14 @@ public sealed class BooksApiClient(HttpClient http)
 
         response.EnsureSuccessStatusCode();
 
-        return await response.Content
-            .ReadFromJsonAsync<BookModel>(ct);
+        return await response.Content.ReadFromJsonAsync<BookModel>(JsonOptions, ct);
     }
 
     public Task<ApiResult> CreateAsync(
         BookFormModel model,
         CancellationToken ct = default)
     {
-        return SendAsync(
-            HttpMethod.Post,
-            "api/books",
-            model,
-            ct);
+        return SendAsync(HttpMethod.Post, BooksPath, model, ct);
     }
 
     public Task<ApiResult> UpdateAsync(
@@ -58,9 +59,36 @@ public sealed class BooksApiClient(HttpClient http)
     {
         return SendAsync(
             HttpMethod.Put,
-            $"api/books/{Uri.EscapeDataString(id)}",
+            $"{BooksPath}/{Uri.EscapeDataString(id)}",
             model,
             ct);
+    }
+
+    public async Task<ApiResult> DeleteAsync(
+        string id,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.DeleteAsync(
+                $"{BooksPath}/{Uri.EscapeDataString(id)}",
+                ct);
+
+            if (response.IsSuccessStatusCode)
+            {
+                return new ApiResult(true);
+            }
+
+            return await ToErrorAsync(response, ct);
+        }
+        catch (HttpRequestException)
+        {
+            return new ApiResult(false, "API недоступний.");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ApiResult(false, "Час очікування відповіді API вичерпано.");
+        }
     }
 
     private async Task<ApiResult> SendAsync(
@@ -73,7 +101,7 @@ public sealed class BooksApiClient(HttpClient http)
         {
             using var request = new HttpRequestMessage(method, url)
             {
-                Content = JsonContent.Create(model)
+                Content = JsonContent.Create(model, options: JsonOptions)
             };
 
             using var response = await http.SendAsync(request, ct);
@@ -83,48 +111,7 @@ public sealed class BooksApiClient(HttpClient http)
                 return new ApiResult(true);
             }
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
-            {
-                return new ApiResult(
-                    false, "Книгу не знайдено.");
-            }
-
-            if (response.StatusCode == HttpStatusCode.BadRequest ||
-                response.StatusCode == HttpStatusCode.Conflict)
-            {
-                ProblemResponse? problem = null;
-
-                try
-                {
-                    problem = await response.Content
-                        .ReadFromJsonAsync<ProblemResponse>(ct);
-                }
-                catch (JsonException)
-                {
-                    // Відповідь не містить коректного JSON.
-                }
-                catch (NotSupportedException)
-                {
-                    // Формат відповіді не підтримується.
-                }
-
-                if (response.StatusCode == HttpStatusCode.BadRequest)
-                {
-                    return new ApiResult(
-                        false,
-                        problem?.Title ?? "Дані не пройшли перевірку.",
-                        problem?.Errors);
-                }
-
-                return new ApiResult(
-                    false,
-                    problem?.Detail ?? problem?.Title ??
-                    "Виник конфлікт даних.");
-            }
-
-            return new ApiResult(
-                false,
-                $"Сервер повернув помилку {(int)response.StatusCode}.");
+            return await ToErrorAsync(response, ct);
         }
         catch (HttpRequestException)
         {
@@ -134,42 +121,60 @@ public sealed class BooksApiClient(HttpClient http)
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new ApiResult(
-                false,
-                "Сервер не відповів вчасно.");
+            return new ApiResult(false, "Сервер не відповів вчасно.");
         }
     }
 
-    public async Task<ApiResult> DeleteAsync(
-    string id,
-    CancellationToken ct = default)
-{
-    try
+    private static async Task<ApiResult> ToErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken ct)
     {
-        using var response = await http.DeleteAsync(
-            $"api/books/{Uri.EscapeDataString(id)}", ct);
-
-        if (response.IsSuccessStatusCode)
-        {
-            return new ApiResult(true);
-        }
-
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return new ApiResult(false, "Книгу не знайдено.");
         }
 
+        ProblemResponse? problem = await ReadProblemAsync(response, ct);
+
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            return new ApiResult(
+                false,
+                problem?.Title ?? "Дані не пройшли перевірку.",
+                problem?.Errors);
+        }
+
+        if (response.StatusCode == HttpStatusCode.Conflict)
+        {
+            return new ApiResult(
+                false,
+                problem?.Detail ?? problem?.Title ?? "Виник конфлікт даних.",
+                problem?.Errors);
+        }
+
         return new ApiResult(
             false,
-            $"Помилка видалення: {(int)response.StatusCode}");
+            problem?.Detail ?? $"Сервер повернув помилку {(int)response.StatusCode}.");
     }
-    catch (HttpRequestException)
+
+    private static async Task<ProblemResponse?> ReadProblemAsync(
+        HttpResponseMessage response,
+        CancellationToken ct)
     {
-        return new ApiResult(false, "API недоступний.");
+        string json = await response.Content.ReadAsStringAsync(ct);
+
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<ProblemResponse>(json, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
-    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-    {
-        return new ApiResult(false, "Час очікування відповіді API вичерпано.");
-    }
-}
 }

@@ -76,12 +76,15 @@ public sealed class JsonCatalogImporter : ICatalogImporter, ICatalogStreamImport
         if (element.ValueKind != JsonValueKind.Object)
         {
             throw new DomainException(
-                $"Запис {number}: очікую JSON-об'єкт");
+                $"Запис {number}: очікую JSON-об'єкт",
+                DomainErrorKind.InvalidRequest);
         }
 
         if (!TryReadYear(element, out int year, out string yearError))
         {
-            throw new DomainException($"Запис {number}: {yearError}");
+            throw new DomainException(
+                $"Запис {number}: {yearError}",
+                DomainErrorKind.InvalidRequest);
         }
 
         try
@@ -99,7 +102,8 @@ public sealed class JsonCatalogImporter : ICatalogImporter, ICatalogStreamImport
         {
             throw new DomainException(
                 $"Запис {number}: {ex.Message}",
-                ex);
+                ex,
+                DomainErrorKind.InvalidRequest);
         }
     }
 

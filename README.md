@@ -8,43 +8,23 @@
 
 Призначення: облік видач примірників книг читачам і їх повернень.
 
-## Структура solution
+## Архітектура
+
+`Core` не залежить від інших проєктів, EF Core і ASP.NET.
+
+- **Core** — домен, бізнес-правила, `DomainException` та інтерфейси сховищ (`ILibraryStore`).
+- **Infrastructure** — EF Core, SQLite, `AppDbContext`, міграції та `EfLibraryStore`. Залежить від Core.
+- **Api** — Minimal API: DTO, мапінг, валідація, помилки та реєстрація в DI. Залежить від Core і Infrastructure.
+- **Cli** — консольний клієнт. Залежить від Core і не використовує Infrastructure.
+- **Web** — Blazor-клієнт. Викликає Api через HTTP (`BooksApiClient`), без посилання на Infrastructure і без доступу до SQLite.
+- **Core.Tests** — тести домену і сервісів, залежать лише від Core. **Api.Tests** залежить від Api, **Cli.Tests** — від Cli.
 
 ```text
-CrossApp/
-├── CrossApp.sln
-├── README.md
-├── .gitignore
-├── data/
-├── tests/
-│   └── Core.Tests/
-└── src/
-    ├── Core/
-    │   ├── Abstractions/
-    │   ├── Domain/
-    │   ├── Dto/
-    │   ├── Import/
-    │   ├── Reports/
-    │   ├── Services/
-    │   ├── Configuration/
-    │   ├── Storage/
-    │   └── SampleData.cs
-    └── Cli/
-        ├── Program.cs
-        ├── StoreFactory.cs
-        ├── CliConfiguration.cs
-        ├── CatalogCommands.cs
-        ├── FixturePaths.cs
-        ├── appsettings.json
-        ├── appsettings.Development.json
-        └── appsettings.Production.json
-```
-
-Залежність між проєктами:
-
-```text
-Cli → Core
-tests/Core.Tests → Core
+Web --HTTP--> Api --> Infrastructure --> Core
+Cli ---------------------> Core
+Core.Tests -------------> Core
+Cli.Tests --------------> Cli
+Api.Tests --------------> Api
 ```
 
 ## Основні команди
@@ -902,7 +882,7 @@ dotnet ef database update --project src/Infrastructure --startup-project src/Api
 - Обробка недоступності API.
 - Збереження даних у SQLite після перезапуску.
 
-### Архітектура
+### Клієнт Web
 
 Web взаємодіє з Api через типізований HttpClient (BooksApiClient). Проєкт Web не залежить від Infrastructure та не має прямого доступу до бази даних.
 
@@ -942,13 +922,13 @@ dotnet run --project src/Web --urls http://localhost:5090
 
 | Сторінка | Маршрут UI | Виклик API | HTTP-статус |
 |---|---|---|---|
-| Каталог | /books | GET /api/books | 200 |
-| Пошук | /books | GET /api/books?author=... | 200 |
-| Створення | /books/new | POST /api/books | 201 |
-| Редагування | /books/{id} | GET /api/books/{id} | 200 |
-| Збереження змін | /books/{id} | PUT /api/books/{id} | 200 |
+| Каталог | /books | GET /api/v1/books | 200 |
+| Пошук | /books | GET /api/v1/books?author=... | 200 |
+| Створення | /books/new | POST /api/v1/books | 201 |
+| Редагування | /books/{id} | GET /api/v1/books/{id} | 200 |
+| Збереження змін | /books/{id} | PUT /api/v1/books/{id} | 200 |
 | Некоректні дані | Форма книги | POST або PUT | 400 |
-| Неіснуюча книга | /books/{id} | GET /api/books/{id} | 404 |
+| Неіснуюча книга | /books/{id} | GET /api/v1/books/{id} | 404 |
 
 ### Скріншот каталогу
 
@@ -960,3 +940,15 @@ dotnet run --project src/Web --urls http://localhost:5090
 dotnet build
 dotnet test
 ```
+
+## Лабораторна робота №13
+
+Тема: шари, контракти API, `.editorconfig`.
+
+Помилки ендпоінтів повертаються як `ProblemDetails` з `Content-Type: application/problem+json`. Успішні відповіді — camelCase (`application/json`). Валідація дає 400 через `ValidationProblem` і словник `errors`. Відсутній примірник дає 404 через `Results.Problem`. `DomainException` із видом `InvalidRequest` дає 400, конфлікт стану або дубль ідентифікатора — 409. У Production тіло помилки не містить stack trace.
+
+### Версіонування
+
+Поточний контракт — `/api/v1/books`. Web викликає саме його. Маршрути `/api/books` лишаються і виконують ті самі дії: це сумісний псевдонім v1, а не окрема поведінка.
+
+Політика v1: поля `BookDto` і `SaveBookRequest`, коди 400, 404 і 409 та форма `ProblemDetails` не змінюються несумісно. Нове необов'язкове поле відповіді допустиме. Перейменування, зміна типу або видалення поля потребує `/api/v2/...`; v1 при цьому залишається.

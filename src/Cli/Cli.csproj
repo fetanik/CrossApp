@@ -34,8 +34,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <UserSecretsId>81d20d75-0820-45d1-9c41-403e0ed664b7</UserSecretsId>
   </PropertyGroup>
 

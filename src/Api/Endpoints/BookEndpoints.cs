@@ -1,20 +1,26 @@
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
 using Api.Contracts;
+using Api.Errors;
 using Api.Services;
 using Api.Validation;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Api.Endpoints;
 
 public static class BookEndpoints
 {
-    public static IEndpointRouteBuilder MapBookEndpoints(this IEndpointRouteBuilder app)
+    public static IEndpointRouteBuilder MapBookEndpoints(
+        this IEndpointRouteBuilder app,
+        string routePrefix)
     {
-        RouteGroupBuilder group = app.MapGroup("/api/books")
-            .WithTags("Books");
+        string nameSuffix = routePrefix.Contains("/v1", StringComparison.Ordinal)
+            ? "V1"
+            : "";
+
+        RouteGroupBuilder group = app.MapGroup($"{routePrefix}/books")
+            .WithTags(nameSuffix.Length == 0 ? "Books" : "Books v1");
 
         group.MapGet("/", ListBooks)
-            .WithName("ListBooks")
+            .WithName("ListBooks" + nameSuffix)
             .WithSummary("Список примірників")
             .WithDescription(
                 "Без page, pageSize і search повертає JSON-масив. " +
@@ -28,33 +34,34 @@ public static class BookEndpoints
             .ProducesValidationProblem();
 
         group.MapGet("/{id}", GetBook)
-            .WithName("GetBook")
+            .WithName("GetBook" + nameSuffix)
             .WithSummary("Примірник за ідентифікатором")
             .Produces<BookDto>(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
-        group.MapPost("/", CreateBook)
-            .WithName("CreateBook")
+        group.MapPost("/", (SaveBookRequest request, BookCatalog catalog, CancellationToken cancellationToken) =>
+                CreateBook(request, catalog, routePrefix, cancellationToken))
+            .WithName("CreateBook" + nameSuffix)
             .WithSummary("Створити один фізичний примірник")
             .Produces<BookDto>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
-            .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .AddEndpointFilter<SaveBookValidationFilter>();
 
         group.MapPut("/{id}", ReplaceBook)
-            .WithName("ReplaceBook")
+            .WithName("ReplaceBook" + nameSuffix)
             .WithSummary("Замінити бібліографічні дані примірника")
             .Produces<BookDto>(StatusCodes.Status200OK)
             .ProducesValidationProblem()
-            .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status404NotFound)
             .AddEndpointFilter<SaveBookValidationFilter>();
 
         group.MapDelete("/{id}", DeleteBook)
-            .WithName("DeleteBook")
+            .WithName("DeleteBook" + nameSuffix)
             .WithSummary("Видалити примірник, якого немає у читача")
             .Produces(StatusCodes.Status204NoContent)
-            .Produces(StatusCodes.Status404NotFound)
-            .Produces<ProblemDetails>(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         return app;
     }
@@ -89,27 +96,30 @@ public static class BookEndpoints
         return list;
     }
 
-    private static Results<Ok<BookDto>, NotFound> GetBook(
+    private static Results<Ok<BookDto>, ProblemHttpResult> GetBook(
         string id,
         BookCatalog catalog,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         BookDto? book = catalog.FindDto(id);
-        return book is null ? TypedResults.NotFound() : TypedResults.Ok(book);
+        return book is null
+            ? ApiProblems.NotFound($"Примірник з id={id} не знайдено.")
+            : TypedResults.Ok(book);
     }
 
     private static Created<BookDto> CreateBook(
         SaveBookRequest request,
         BookCatalog catalog,
+        string routePrefix,
         CancellationToken cancellationToken)
     {
         Core.Domain.BookCopy copy = catalog.Create(request, cancellationToken);
         BookDto dto = catalog.ToDto(copy);
-        return TypedResults.Created($"/api/books/{copy.Id}", dto);
+        return TypedResults.Created($"{routePrefix}/books/{copy.Id}", dto);
     }
 
-    private static Results<Ok<BookDto>, NotFound, ValidationProblem> ReplaceBook(
+    private static Results<Ok<BookDto>, ProblemHttpResult, ValidationProblem> ReplaceBook(
         string id,
         SaveBookRequest request,
         BookCatalog catalog,
@@ -128,18 +138,20 @@ public static class BookEndpoints
 
         if (updated is null)
         {
-            return TypedResults.NotFound();
+            return ApiProblems.NotFound($"Примірник з id={id} не знайдено.");
         }
 
         return TypedResults.Ok(catalog.ToDto(updated));
     }
 
-    private static Results<NoContent, NotFound> DeleteBook(
+    private static Results<NoContent, ProblemHttpResult> DeleteBook(
         string id,
         BookCatalog catalog,
         CancellationToken cancellationToken)
     {
         bool removed = catalog.Delete(id, cancellationToken);
-        return removed ? TypedResults.NoContent() : TypedResults.NotFound();
+        return removed
+            ? TypedResults.NoContent()
+            : ApiProblems.NotFound($"Примірник з id={id} не знайдено.");
     }
 }

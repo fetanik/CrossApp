@@ -5,8 +5,10 @@ using System.Text.Json;
 using Api.Contracts;
 using Core.Abstractions;
 using Core.Domain;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Api.Tests;
@@ -58,8 +60,15 @@ public class BookApiTests
         HttpClient client = factory.CreateClient();
 
         HttpResponseMessage response = await client.GetAsync("/api/books/missing-book");
+        string text = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        AssertProblem(response);
+        using JsonDocument document = JsonDocument.Parse(text);
+        Assert.Equal(404, document.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal("Ресурс не знайдено", document.RootElement.GetProperty("title").GetString());
+        Assert.False(document.RootElement.TryGetProperty("stackTrace", out _));
+        AssertNoInternals(text);
     }
 
     [Fact]
@@ -78,6 +87,7 @@ public class BookApiTests
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertProblem(response);
         JsonElement body = await ReadJson(response);
         Assert.True(body.TryGetProperty("errors", out JsonElement errors));
         Assert.True(errors.TryGetProperty("title", out _));
@@ -242,6 +252,7 @@ public class BookApiTests
         HttpResponseMessage conflict = await client.PostAsJsonAsync("/api/books", ValidBody("same-id", "Інша"));
 
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        AssertProblem(conflict);
         string body = await conflict.Content.ReadAsStringAsync();
         Assert.Contains("уже існує", body);
         AssertNoInternals(body);
@@ -277,6 +288,7 @@ public class BookApiTests
         Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
         Assert.Equal(HttpStatusCode.OK, scalar.StatusCode);
         Assert.Contains("/api/books", document);
+        Assert.Contains("/api/v1/books", document);
         Assert.Contains("pageSize", document);
         Assert.Contains("search", document);
 
@@ -333,6 +345,74 @@ public class BookApiTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("ok", body.GetProperty("status").GetString());
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task PostV1_Returns201_AndOldRouteStillWorks()
+    {
+        await using var factory = new ApiFactory();
+        HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage versioned = await client.PostAsJsonAsync(
+            "/api/v1/books",
+            ValidBody("v1-copy", isbn: "9786170003333"));
+
+        Assert.Equal(HttpStatusCode.Created, versioned.StatusCode);
+        Assert.Equal("application/json", versioned.Content.Headers.ContentType?.MediaType);
+        Assert.NotNull(versioned.Headers.Location);
+        Assert.Contains("/api/v1/books/v1-copy", versioned.Headers.Location.OriginalString, StringComparison.Ordinal);
+
+        JsonElement created = await ReadJson(versioned);
+        Assert.True(created.TryGetProperty("isIssued", out JsonElement issued));
+        Assert.False(issued.GetBoolean());
+        Assert.False(created.TryGetProperty("IsIssued", out _));
+
+        HttpResponseMessage legacy = await client.GetAsync("/api/books/v1-copy");
+        Assert.Equal(HttpStatusCode.OK, legacy.StatusCode);
+
+        HttpResponseMessage again = await client.PostAsJsonAsync(
+            "/api/books",
+            ValidBody("v1-copy", isbn: "9786170003333"));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        AssertProblem(again);
+    }
+
+    [Fact]
+    public async Task ProductionConflict_OmitsStackTrace()
+    {
+        await using var factory = new ApiFactory().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Production"));
+        using IServiceScope scope = factory.Services.CreateScope();
+        AppDbContext database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        database.Database.Migrate();
+        ILibraryStore store = scope.ServiceProvider.GetRequiredService<ILibraryStore>();
+        BookCopy copy = BookCopy.Create("prod-issued", "9786170000555", "На руках", 2011, "Автор");
+        copy.Issue();
+        store.AddCopy(copy);
+        HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage response = await client.DeleteAsync("/api/v1/books/prod-issued");
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        AssertProblem(response);
+        Assert.DoesNotContain("stackTrace", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("exception", body, StringComparison.OrdinalIgnoreCase);
+        AssertNoInternals(body);
+    }
+
+    [Fact]
+    public void DomainInvalidRequest_MapsTo400_AndConflictMapsTo409()
+    {
+        Assert.Equal(
+            StatusCodes.Status400BadRequest,
+            Api.Errors.ApiProblems.StatusCode(
+                new Core.Exceptions.DomainException("Запис 1: ISBN", Core.Exceptions.DomainErrorKind.InvalidRequest)));
+        Assert.Equal(
+            StatusCodes.Status409Conflict,
+            Api.Errors.ApiProblems.StatusCode(
+                new Core.Exceptions.DomainException("Примірник уже існує.")));
     }
 
     private static object ValidBody(
@@ -340,20 +420,25 @@ public class BookApiTests
         string title = "Кобзар",
         string author = "Тарас Шевченко",
         string isbn = "9786170000101") => new
-    {
-        id,
-        isbn,
-        title,
-        author,
-        year = 1840,
-        copies = 1
-    };
+        {
+            id,
+            isbn,
+            title,
+            author,
+            year = 1840,
+            copies = 1
+        };
 
     private static async Task<JsonElement> ReadJson(HttpResponseMessage response)
     {
         await using Stream stream = await response.Content.ReadAsStreamAsync();
         using JsonDocument document = await JsonDocument.ParseAsync(stream);
         return document.RootElement.Clone();
+    }
+
+    private static void AssertProblem(HttpResponseMessage response)
+    {
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
     private static void AssertNoInternals(string body)

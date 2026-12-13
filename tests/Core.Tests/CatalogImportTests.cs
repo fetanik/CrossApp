@@ -23,7 +23,7 @@ public class CatalogImportTests
             service.ImportAsync(
                 new ListCatalogImporter(LibrarySamples.Copy("IMP-1")),
                 "catalog.json",
-                cts.Token));
+                ct: cts.Token));
 
         Assert.Empty(store.ListCopies());
     }

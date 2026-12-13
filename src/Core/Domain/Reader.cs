@@ -43,11 +43,7 @@ public sealed class Reader
 
     public void AddLoan(Loan loan)
     {
-        if (loan is null)
-        {
-            throw new ArgumentNullException(
-                nameof(loan));
-        }
+        ArgumentNullException.ThrowIfNull(loan);
 
         _loans.Add(loan);
     }

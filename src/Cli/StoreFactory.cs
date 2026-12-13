@@ -3,6 +3,8 @@ using Core.Abstractions;
 using Core.Domain;
 using Core.Storage;
 
+namespace Cli;
+
 public sealed record StoreConfiguration(
     ILibraryStore Store,
     string BaseStoreName,
