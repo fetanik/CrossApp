@@ -1,5 +1,4 @@
 using Core.Exceptions;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Diagnostics;
 
 namespace Api.Errors;
@@ -16,18 +15,7 @@ public sealed class DomainExceptionHandler : IExceptionHandler
             return false;
         }
 
-        httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
-
-        await httpContext.Response.WriteAsJsonAsync(
-            new ProblemDetails
-            {
-                Status = StatusCodes.Status409Conflict,
-                Title = "Конфлікт із правилами бібліотеки",
-                Detail = domain.Message,
-                Type = "https://httpstatuses.com/409"
-            },
-            cancellationToken);
-
+        await ApiProblems.Domain(domain).ExecuteAsync(httpContext);
         return true;
     }
 }

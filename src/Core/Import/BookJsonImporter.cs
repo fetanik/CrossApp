@@ -4,6 +4,7 @@ using Core.Dto;
 
 namespace Core.Import;
 
+[Obsolete("Замінений на JsonCatalogImporter. Старий імпорт пропускає некоректні рядки і лишається лише для сумісності зі сценаріями лабораторної №8.")]
 public static class BookJsonImporter
 {
     public static ImportResult<BookDto> Load(string path)

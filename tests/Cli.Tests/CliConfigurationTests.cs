@@ -1,8 +1,6 @@
-using Cli;
+namespace Cli.Tests;
 
-namespace Core.Tests;
-
-[Collection("crossapp-env")]
+[Collection("cli-env")]
 public class CliConfigurationTests
 {
     [Fact]
@@ -17,11 +15,11 @@ public class CliConfigurationTests
         Assert.Equal("Debug", fromFiles.Options.Logging.MinimumLevel);
         Assert.Equal("ApiKey: не заданий", fromFiles.ApiKeyReport);
 
-        env.Set(CliConfiguration.LegacyDataPathVariable, "from-legacy");
+        CrossAppEnvironmentScope.Set(CliConfiguration.LegacyDataPathVariable, "from-legacy");
         LoadedAppConfig fromLegacy = CliConfiguration.Load([], temp.Path, includeUserSecrets: false);
         Assert.Equal("from-legacy", fromLegacy.Options.Storage.DataPath);
 
-        env.Set("CROSSAPP_Storage__DataPath", "from-prefix");
+        CrossAppEnvironmentScope.Set("CROSSAPP_Storage__DataPath", "from-prefix");
         LoadedAppConfig fromPrefix = CliConfiguration.Load([], temp.Path, includeUserSecrets: false);
         Assert.Equal("from-prefix", fromPrefix.Options.Storage.DataPath);
 
@@ -45,7 +43,7 @@ public class CliConfigurationTests
         using var env = new CrossAppEnvironmentScope();
         WriteConfigs(temp.Path);
 
-        env.Set("CROSSAPP_EnvironmentName", "Production");
+        CrossAppEnvironmentScope.Set("CROSSAPP_EnvironmentName", "Production");
 
         LoadedAppConfig loaded = CliConfiguration.Load([], temp.Path, includeUserSecrets: false);
 
@@ -61,7 +59,7 @@ public class CliConfigurationTests
         using var env = new CrossAppEnvironmentScope();
         WriteConfigs(temp.Path);
         const string secret = "super-secret-value";
-        env.Set("CROSSAPP_Integration__ApiKey", secret);
+        CrossAppEnvironmentScope.Set("CROSSAPP_Integration__ApiKey", secret);
 
         LoadedAppConfig loaded = CliConfiguration.Load(
             ["export"],
@@ -123,8 +121,8 @@ public class CliConfigurationTests
     }
 }
 
-[CollectionDefinition("crossapp-env", DisableParallelization = true)]
-public sealed class CrossAppEnvCollection;
+[CollectionDefinition("cli-env", DisableParallelization = true)]
+public sealed class CliEnvDefinition;
 
 internal sealed class TempDirectory : IDisposable
 {
@@ -171,7 +169,7 @@ internal sealed class CrossAppEnvironmentScope : IDisposable
         }
     }
 
-    public void Set(string name, string? value) =>
+    public static void Set(string name, string? value) =>
         Environment.SetEnvironmentVariable(name, value);
 
     public void Dispose()

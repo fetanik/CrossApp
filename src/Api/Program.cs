@@ -52,12 +52,12 @@ builder.Services.AddOpenApi(options =>
 
 var app = builder.Build();
 
-app.Logger.LogInformation(
-    "Файл бази SQLite: {Path}",
-    new SqliteConnectionStringBuilder(connectionString).DataSource);
+if (app.Logger.IsEnabled(LogLevel.Information))
+{
+    string databasePath = new SqliteConnectionStringBuilder(connectionString).DataSource;
+    ApiLog.SqliteDatabase(app.Logger, databasePath);
+}
 
-app.UseExceptionHandler();
-app.UseStatusCodePages();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCors("web");
@@ -79,7 +79,8 @@ app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" }))
     .WithSummary("Перевірка доступності")
     .Produces(StatusCodes.Status200OK);
 
-app.MapBookEndpoints();
+app.MapBookEndpoints("/api");
+app.MapBookEndpoints("/api/v1");
 
 app.Run();
 

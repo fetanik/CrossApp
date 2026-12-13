@@ -86,7 +86,8 @@ public sealed class LendingService
 
         BookCopy copy = _store.GetCopyById(copyId)
             ?? throw new DomainException(
-                $"Примірник з id={copyId} не знайдено.");
+                $"Примірник з id={copyId} не знайдено.",
+                DomainErrorKind.InvalidRequest);
 
         IReadOnlyList<Loan> existingLoans = _store.ListLoans();
         Loan loan = LoanService.IssueBook(
@@ -114,11 +115,13 @@ public sealed class LendingService
 
         Loan loan = _store.GetLoanById(loanId)
             ?? throw new DomainException(
-                $"Видачу з id={loanId} не знайдено.");
+                $"Видачу з id={loanId} не знайдено.",
+                DomainErrorKind.InvalidRequest);
 
         BookCopy copy = _store.GetCopyById(loan.BookCopyId)
             ?? throw new DomainException(
-                $"Примірник з id={loan.BookCopyId} не знайдено.");
+                $"Примірник з id={loan.BookCopyId} не знайдено.",
+                DomainErrorKind.InvalidRequest);
 
         if (!copy.IsIssued)
         {
@@ -137,9 +140,8 @@ public sealed class LendingService
         if (returnedOn < loan.IssuedOn)
         {
             throw new ArgumentOutOfRangeException(
-                nameof(returnedOn),
-                returnedOn,
-                "Дата повернення не може бути раніше дати видачі");
+                "Дата повернення не може бути раніше дати видачі",
+                innerException: null);
         }
 
         loan.Close(returnedOn);
@@ -157,8 +159,8 @@ public sealed class LendingService
     public async Task<int> ImportAsync(
         ICatalogImporter importer,
         string path,
-        CancellationToken ct = default,
-        IProgress<int>? progress = null)
+        IProgress<int>? progress = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(importer);
         ct.ThrowIfCancellationRequested();
@@ -170,8 +172,8 @@ public sealed class LendingService
     public async Task<int> ImportStreamAsync(
         ICatalogStreamImporter importer,
         string path,
-        CancellationToken ct = default,
-        IProgress<int>? processed = null)
+        IProgress<int>? processed = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(importer);
         ct.ThrowIfCancellationRequested();

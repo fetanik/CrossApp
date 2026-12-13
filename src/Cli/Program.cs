@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Cli;
 using Cli.Notifications;
 using Core.Abstractions;
@@ -750,8 +750,8 @@ static async Task RunCatalogImportAsync(
             int added = await service.ImportStreamAsync(
                 importer,
                 streamPath!,
-                ct,
-                processed);
+                processed,
+                ct);
             Console.WriteLine($"Імпортовано записів: {added}");
         }
 
@@ -809,7 +809,7 @@ static async Task ImportBatchAsync(
 {
     IProgress<int> progress = new SyncProgress(percent =>
         Console.WriteLine($"Прогрес імпорту: {percent}%"));
-    int added = await service.ImportAsync(importer, path, ct, progress);
+    int added = await service.ImportAsync(importer, path, progress, ct);
     Console.WriteLine($"Імпортовано записів: {added}");
 }
 
